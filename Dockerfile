@@ -8,6 +8,7 @@ RUN mkdir -p /app/bin && \
     chmod +x /app/bin/ollama && \
     rm -rf /tmp/ollama.tgz /tmp/ollama-linux-amd64
 ENV PATH="/app/bin:${PATH}"
+ENV OLLAMA_HOME="/app/olama_data"
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
