@@ -7,6 +7,8 @@ RUN mkdir -p /app/bin && \
     find /tmp/ -type f -name ollama -exec mv {} /app/bin/ollama \; && \
     chmod +x /app/bin/ollama && \
     rm -rf /tmp/ollama.tgz /tmp/ollama-linux-amd64
+ENV HOME=/app
+ENV OLLAMA_HOME=/app/.ollama
 ENV PATH="/app/bin:${PATH}"
 ENV OLLAMA_HOME="/app/olama_data"
 COPY requirements.txt .
