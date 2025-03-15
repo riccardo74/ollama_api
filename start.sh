@@ -1,5 +1,6 @@
 #!/bin/bash
 echo "Starting Ollama..."
+export OLLAMA_HOME="/app/olama_data"
 ollama serve > /app/olama_data/ollama.log 2>&1 &
 OLLAMA_PID=$!
 sleep 5
