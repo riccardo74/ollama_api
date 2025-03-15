@@ -1,7 +1,7 @@
 FROM python:3.9
 RUN apt-get update && apt-get install -y curl tar && rm -rf /var/lib/apt/lists/*
-COPY ollama-linux-amd64.tgz /tmp/ollama.tgz
-RUN tar -xzf /tmp/ollama.tgz -C /usr/bin/ && \
+RUN curl -L https://github.com/ollama/ollama/releases/download/v0.6.0/ollama-linux-amd64.tgz -o /tmp/ollama.tgz && \
+    tar -xzf /tmp/ollama.tgz -C /usr/bin/ && \
     chmod +x /usr/bin/ollama && \
     rm /tmp/ollama.tgz
 WORKDIR /app
@@ -13,3 +13,4 @@ EXPOSE 7860
 COPY start.sh /app/start.sh
 RUN chmod +x /app/start.sh
 CMD ["/app/start.sh"]
+
