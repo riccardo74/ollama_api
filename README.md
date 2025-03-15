@@ -1,11 +1,8 @@
 ---
-title: Ollama Api
-emoji: 🐠
-colorFrom: red
-colorTo: purple
+title: "HF API Backend for llama:vision"
+emoji: "🐳"
+colorFrom: "purple"
+colorTo: "gray"
 sdk: docker
-pinned: false
-license: apache-2.0
+app_port: 7860
 ---
-
-Check out the configuration reference at https://huggingface.co/docs/hub/spaces-config-reference

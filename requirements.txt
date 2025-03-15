@@ -1,0 +1,6 @@
+uvicorn
+requests
+pydantic
+fastapi>=0.68.0
+pydantic>=1.8.0
+
