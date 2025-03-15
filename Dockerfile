@@ -18,13 +18,13 @@ COPY . .
 # Crea una directory scrivibile per Ollama e imposta i permessi
 RUN mkdir -p /app/ollama_data && chmod 777 /app/ollama_data
 
-# Imposta la variabile d'ambiente per Ollama
+# Imposta la variabile d'ambiente per Ollama (ridondanza)
 ENV OLLAMA_HOME=/app/ollama_data
 
 # Espone la porta richiesta da HF Spaces
 EXPOSE 7860
 
-# Script di avvio per debug e controllo
+# Script di avvio
 COPY start.sh /app/start.sh
 RUN chmod +x /app/start.sh
 CMD ["/app/start.sh"]
