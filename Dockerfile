@@ -1,10 +1,13 @@
 FROM python:3.9
 
-# Installa dipendenze di sistema e Ollama
+# Installa dipendenze di sistema
 RUN apt-get update && apt-get install -y \
     curl \
     && rm -rf /var/lib/apt/lists/*
-RUN curl -fsSL https://ollama.com/install.sh | sh
+
+# Scarica manualmente il binario di Ollama (versione specifica)
+RUN curl -L https://github.com/ollama/ollama/releases/download/v0.1.29/ollama-linux-amd64 -o /usr/bin/ollama \
+    && chmod +x /usr/bin/ollama
 
 WORKDIR /app
 
@@ -18,7 +21,7 @@ COPY . .
 # Crea una directory scrivibile per Ollama e imposta i permessi
 RUN mkdir -p /app/ollama_data && chmod 777 /app/ollama_data
 
-# Imposta la variabile d'ambiente per Ollama (ridondanza)
+# Imposta la variabile d'ambiente per Ollama
 ENV OLLAMA_HOME=/app/ollama_data
 
 # Espone la porta richiesta da HF Spaces
