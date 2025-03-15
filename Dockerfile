@@ -1,6 +1,6 @@
 FROM python:3.9
 RUN apt-get update && apt-get install -y curl && rm -rf /var/lib/apt/lists/*
-RUN curl -L https://github.com/ollama/ollama/releases/download/v0.1.41/ollama-linux-amd64 -o /usr/bin/ollama && chmod +x /usr/bin/ollama
+RUN curl -L https://github.com/ollama/ollama/releases/download/v0.6.0/ollama-linux-amd64 -o /usr/bin/ollama && chmod +x /usr/bin/ollama
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
