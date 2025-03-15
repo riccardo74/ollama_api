@@ -15,14 +15,16 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copia il codice dell'applicazione
 COPY . .
 
-# Crea una directory per i dati di Ollama e imposta i permessi
-RUN mkdir -p /app/.ollama && chmod 777 /app/.ollama
+# Crea una directory scrivibile per Ollama e imposta i permessi
+RUN mkdir -p /app/ollama_data && chmod 777 /app/ollama_data
 
-# Imposta la variabile d'ambiente per dire a Ollama dove salvare i dati
-ENV OLLAMA_HOME=/app/.ollama
+# Imposta la variabile d'ambiente per Ollama
+ENV OLLAMA_HOME=/app/ollama_data
 
 # Espone la porta richiesta da HF Spaces
 EXPOSE 7860
 
-# Avvia Ollama in background e poi FastAPI
-CMD bash -c "ollama serve & sleep 5 && ollama pull llama3.2-vision:11b & sleep 10 && uvicorn app:app --host 0.0.0.0 --port 7860"
+# Script di avvio per debug e controllo
+COPY start.sh /app/start.sh
+RUN chmod +x /app/start.sh
+CMD ["/app/start.sh"]
