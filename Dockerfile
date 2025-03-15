@@ -3,9 +3,10 @@ RUN apt-get update && apt-get install -y curl tar && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 RUN mkdir -p /app/bin && \
     curl -L https://github.com/ollama/ollama/releases/download/v0.6.0/ollama-linux-amd64.tgz -o /tmp/ollama.tgz && \
-    tar -xzf /tmp/ollama.tgz -C /app/bin/ && \
+    tar -xzf /tmp/ollama.tgz -C /tmp/ && \
+    mv /tmp/ollama-linux-amd64/bin/ollama /app/bin/ollama && \
     chmod +x /app/bin/ollama && \
-    rm /tmp/ollama.tgz
+    rm -rf /tmp/ollama.tgz /tmp/ollama-linux-amd64
 ENV PATH="/app/bin:${PATH}"
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
