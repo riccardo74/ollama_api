@@ -1,4 +1,10 @@
 FROM python:3.9
+# (Installazioni e setup precedenti)
+WORKDIR /app
+# Crea /app/ollama_data e cambia proprietà in modo che sia scrivibile dall'utente runtime
+RUN mkdir -p /app/ollama_data && chmod 777 /app/ollama_data && chown -R 1000:1000 /app
+# ... (altre istruzioni)
+
 RUN apt-get update && apt-get install -y curl tar && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 RUN mkdir -p /app/bin && \
