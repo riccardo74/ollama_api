@@ -5,8 +5,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
-RUN mkdir -p /app/ollama_data && chmod 777 /app/ollama_data
-ENV OLLAMA_HOME=/app/ollama_data
+RUN mkdir -p /app/olama_data && chmod 777 /app/olama_data
+ENV OLLAMA_HOME=/app/olama_data
 EXPOSE 7860
 COPY start.sh /app/start.sh
 RUN chmod +x /app/start.sh
