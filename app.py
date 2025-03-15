@@ -5,7 +5,8 @@ import base64
 
 app = FastAPI()
 
-OLLAMA_URL = "http://ollama:11434/api/generate"  # Usa il nome del container come hostname
+#OLLAMA_URL = "http://ollama:11434/api/generate"  # Usa il nome del container come hostname
+OLLAMA_URL = "http://localhost:11434/api/generate"
 
 class ImageRequest(BaseModel):
     prompt: str
