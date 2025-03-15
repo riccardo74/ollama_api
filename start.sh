@@ -1,17 +1,22 @@
 #!/bin/bash
 echo "Starting Ollama..."
-ollama serve &
+echo "OLLAMA_HOME is set to: $OLLAMA_HOME"
+
+# Avvia Ollama con un log per debug
+ollama serve > /app/ollama_data/ollama.log 2>&1 &
 OLLAMA_PID=$!
 sleep 5
 
 # Verifica se Ollama è in esecuzione
 if ! ps -p $OLLAMA_PID > /dev/null; then
     echo "Errore: Ollama non si è avviato correttamente"
+    echo "Contenuto del log di Ollama:"
+    cat /app/ollama_data/ollama.log
     exit 1
 fi
 
 echo "Pulling model llama3.2-vision:11b..."
-ollama pull llama3.2-vision:11b
+ollama pull llama3.2-vision:11b > /app/ollama_data/pull.log 2>&1
 sleep 10
 
 echo "Starting FastAPI..."
