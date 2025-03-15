@@ -1,7 +1,7 @@
 FROM python:3.9
 RUN apt-get update && apt-get install -y curl tar && rm -rf /var/lib/apt/lists/*
-RUN curl -L https://github.com/ollama/ollama/releases/download/v0.1.42/ollama-linux-amd64.tgz -o /tmp/ollama.tgz && \
-    tar -xzf /tmp/ollama.tgz -C /usr/bin/ && \
+COPY ollama-linux-amd64.tgz /tmp/ollama.tgz
+RUN tar -xzf /tmp/ollama.tgz -C /usr/bin/ && \
     chmod +x /usr/bin/ollama && \
     rm /tmp/ollama.tgz
 WORKDIR /app
