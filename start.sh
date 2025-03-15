@@ -1,6 +1,11 @@
 #!/bin/bash
+export HOME=/app
+export OLLAMA_HOME=/app/.ollama
 echo "Starting Ollama..."
-export OLLAMA_HOME="/app/olama_data"
+ollama serve > $OLLAMA_HOME/ollama.log 2>&1 &
+...
+
+export OLLAMA_HOME="/app/ollama_data"
 ollama serve > /app/olama_data/ollama.log 2>&1 &
 OLLAMA_PID=$!
 sleep 5
