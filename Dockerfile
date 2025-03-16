@@ -1,27 +1,40 @@
 FROM python:3.9
-# (Installazioni e setup precedenti)
-WORKDIR /app
-# Crea /app/ollama_data e cambia proprietà in modo che sia scrivibile dall'utente runtime
-RUN mkdir -p /app/ollama_data && chmod 777 /app/ollama_data && chown -R 1000:1000 /app
-# ... (altre istruzioni)
 
+# Installa dipendenze di sistema
 RUN apt-get update && apt-get install -y curl tar && rm -rf /var/lib/apt/lists/*
+
+# Crea directory di lavoro e dati per Ollama
 WORKDIR /app
+RUN mkdir -p /app/ollama_data && chmod 777 /app/ollama_data
+
+# Installa Ollama
 RUN mkdir -p /app/bin && \
     curl -L https://github.com/ollama/ollama/releases/download/v0.6.0/ollama-linux-amd64.tgz -o /tmp/ollama.tgz && \
-    tar -xzf /tmp/ollama.tgz -C /tmp/ && \
-    find /tmp/ -type f -name ollama -exec mv {} /app/bin/ollama \; && \
+    tar -xzf /tmp/ollama.tgz -C /app/bin/ && \
     chmod +x /app/bin/ollama && \
-    rm -rf /tmp/ollama.tgz /tmp/ollama-linux-amd64
+    rm -rf /tmp/ollama.tgz
+
+# Imposta variabili d'ambiente
 ENV HOME=/app
-ENV OLLAMA_HOME=/app/.ollama
+ENV OLLAMA_HOME=/app/ollama_data
 ENV PATH="/app/bin:${PATH}"
-ENV OLLAMA_HOME="/app/olama_data"
+
+# Installa dipendenze Python
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+
+# Copia il resto del codice
 COPY . .
-RUN mkdir -p /app/olama_data && chmod 777 /app/olama_data
+
+# Scarica il modello (opzionale)
+# RUN ollama pull llama3.2-vision:11b
+
+# Espone la porta per FastAPI
 EXPOSE 7860
+
+# Copia e configura lo script di avvio
 COPY start.sh /app/start.sh
 RUN chmod +x /app/start.sh
+
+# Avvia lo script
 CMD ["/app/start.sh"]
