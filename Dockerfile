@@ -7,6 +7,10 @@ RUN apt-get update && apt-get install -y curl tar && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 RUN mkdir -p /app/ollama_data && chmod 777 /app/ollama_data
 
+RUN curl -L https://github.com/ollama/ollama/releases/download/v0.6.0/ollama-linux-amd64.tgz -o /tmp/ollama.tgz && \
+    tar -tzf /tmp/ollama.tgz
+
+
 RUN mkdir -p /app/bin && \
     curl -L https://github.com/ollama/ollama/releases/download/v0.6.0/ollama-linux-amd64.tgz -o /tmp/ollama.tgz && \
     tar -xzf /tmp/ollama.tgz -C /app/bin --strip-components=1 && \
