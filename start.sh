@@ -1,4 +1,5 @@
 #!/bin/bash
+
 # Imposta HOME e OLLAMA_HOME in modo coerente
 export HOME=/app
 export OLLAMA_HOME="/app/ollama_data"
@@ -8,25 +9,28 @@ mkdir -p "$OLLAMA_HOME"
 chmod 777 "$OLLAMA_HOME"
 
 echo "Starting Ollama..."
-/app/bin/ollama serve > "$OLLAMA_HOME/ollama.log" 2>&1 &
+/app/bin/ollama serve &
 OLLAMA_PID=$!
 
-sleep 5
-if ! kill -0 $OLLAMA_PID 2>/dev/null; then
-    echo "Errore: Ollama non si è avviato correttamente"
-    echo "Contenuto del log di Ollama:"
-    cat "$OLLAMA_HOME/ollama.log"
-    exit 1
-fi
+# Attendi che Ollama sia pronto sulla porta 11434
+echo "Aspettando che Ollama sia pronto..."
+until curl -s http://localhost:11434 > /dev/null; do
+    if ! kill -0 $OLLAMA_PID 2>/dev/null; then
+        echo "Errore: Ollama non si è avviato correttamente"
+        exit 1
+    fi
+    echo "Ollama non ancora pronto, riprovo tra 1 secondo..."
+    sleep 1
+done
+echo "Ollama è pronto sulla porta 11434!"
 
 echo "Pulling model llama3.2-vision:11b..."
-/app/bin/ollama pull llama3.2-vision:11b > "$OLLAMA_HOME/pull.log" 2>&1
+/app/bin/ollama pull llama3.2-vision:11b
 if [ $? -ne 0 ]; then
-    echo "Errore durante il pull del modello:"
-    cat "$OLLAMA_HOME/pull.log"
+    echo "Errore durante il pull del modello"
     exit 1
 fi
+echo "Modello scaricato con successo!"
 
-sleep 10
 echo "Starting FastAPI..."
-uvicorn app:app --host 0.0.0.0 --port 7860
+exec uvicorn app:app --host 0.0.0.0 --port 7860
