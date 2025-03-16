@@ -10,12 +10,16 @@ RUN mkdir -p /app/ollama_data && chmod 777 /app/ollama_data
 RUN curl -L https://github.com/ollama/ollama/releases/download/v0.6.0/ollama-linux-amd64.tgz -o /tmp/ollama.tgz && \
     tar -tzf /tmp/ollama.tgz
 
-
-RUN mkdir -p /app/bin && \
+RUN mkdir -p /app/temp && \
     curl -L https://github.com/ollama/ollama/releases/download/v0.6.0/ollama-linux-amd64.tgz -o /tmp/ollama.tgz && \
-    tar -xzf /tmp/ollama.tgz -C /app/bin --strip-components=1 && \
+    tar -xzf /tmp/ollama.tgz -C /app/temp && \
+    mkdir -p /app/bin && \
+    mv /app/temp/bin/ollama /app/bin/ollama && \
     chmod +x /app/bin/ollama && \
-    rm -rf /tmp/ollama.tgz
+    mkdir -p /app/lib && \
+    mv /app/temp/lib /app/lib && \
+    rm -rf /tmp/ollama.tgz /app/temp
+
 
 # Imposta variabili d'ambiente
 ENV HOME=/app
