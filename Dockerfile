@@ -3,9 +3,10 @@ FROM python:3.9
 # Installa dipendenze di sistema
 RUN apt-get update && apt-get install -y curl tar && rm -rf /var/lib/apt/lists/*
 
-# Crea directory di lavoro e dati per Ollama
-WORKDIR /app
-RUN mkdir -p /app/ollama_data && chmod 777 /app/ollama_data
+USER root
+RUN mkdir -p /app/ollama_data && chmod 777 /app/ollama_data && chown -R 1000:1000 /app/ollama_data
+# Imposta l'utente non-root
+USER 1000
 
 RUN curl -L https://github.com/ollama/ollama/releases/download/v0.6.0/ollama-linux-amd64.tgz -o /tmp/ollama.tgz && \
     tar -tzf /tmp/ollama.tgz
