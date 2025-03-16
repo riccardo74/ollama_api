@@ -1,48 +1,44 @@
 FROM python:3.9
 
-# Installa dipendenze di sistema
+# Assicurati di essere root durante il build (default per python:3.9)
+USER root
+
+# Installa curl e tar
 RUN apt-get update && apt-get install -y curl tar && rm -rf /var/lib/apt/lists/*
 
-USER root
-RUN mkdir -p /app/ollama_data && chmod 777 /app/ollama_data && chown -R 1000:1000 /app/ollama_data
-# Imposta l'utente non-root
-USER 1000
+# Imposta la directory di lavoro
+WORKDIR /app
 
-RUN curl -L https://github.com/ollama/ollama/releases/download/v0.6.0/ollama-linux-amd64.tgz -o /tmp/ollama.tgz && \
-    tar -tzf /tmp/ollama.tgz
+# Crea la directory per i dati di Ollama e imposta i permessi
+RUN mkdir -p /app/ollama_data && chmod 777 /app/ollama_data && chown -R root:root /app/ollama_data
 
-RUN mkdir -p /app/temp && \
+# Usa /tmp per l'estrazione dell'archivio di Ollama
+RUN mkdir -p /tmp/ollama_temp && \
     curl -L https://github.com/ollama/ollama/releases/download/v0.6.0/ollama-linux-amd64.tgz -o /tmp/ollama.tgz && \
-    tar -xzf /tmp/ollama.tgz -C /app/temp && \
+    tar -xzf /tmp/ollama.tgz -C /tmp/ollama_temp --strip-components=1 && \
     mkdir -p /app/bin && \
-    mv /app/temp/bin/ollama /app/bin/ollama && \
+    mv /tmp/ollama_temp/bin/ollama /app/bin/ollama && \
     chmod +x /app/bin/ollama && \
     mkdir -p /app/lib && \
-    mv /app/temp/lib /app/lib && \
-    rm -rf /tmp/ollama.tgz /app/temp
+    mv /tmp/ollama_temp/lib /app/lib && \
+    rm -rf /tmp/ollama.tgz /tmp/ollama_temp
 
-
-# Imposta variabili d'ambiente
-ENV HOME=/app
-ENV OLLAMA_HOME=/app/ollama_data
-ENV PATH="/app/bin:${PATH}"
-
-# Installa dipendenze Python
+# Copia il file dei requisiti e installa le dipendenze Python
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copia il resto del codice
+# Copia il resto dell'applicazione (inclusi i file FastAPI, start.sh, ecc.)
 COPY . .
 
-# Scarica il modello (opzionale)
-# RUN ollama pull llama3.2-vision:11b
+# Imposta la variabile d'ambiente per Ollama
+ENV OLLAMA_HOME=/app/ollama_data
 
-# Espone la porta per FastAPI
+# Espone la porta dell'applicazione (7860)
 EXPOSE 7860
 
-# Copia e configura lo script di avvio
+# Imposta il file di avvio (assicurati che start.sh sia nella root del progetto)
 COPY start.sh /app/start.sh
 RUN chmod +x /app/start.sh
 
-# Avvia lo script
+# Comando di avvio del container
 CMD ["/app/start.sh"]
