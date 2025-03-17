@@ -1,58 +1,60 @@
 # Stage 1: Build
 FROM python:3.9-slim AS builder
 
-# Install system dependencies
+# Installa dipendenze di sistema necessarie (curl e tar)
 RUN apt-get update && apt-get install -y curl tar && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
-# Create directories
+# Crea le directory per ollama e copia il binario
 RUN mkdir -p /app/ollama_data /app/bin
 
-# Download and install Ollama
+
 RUN curl -L https://github.com/ollama/ollama/releases/download/v0.6.0/ollama-linux-amd64.tgz -o /tmp/ollama.tgz && \
     tar -xzf /tmp/ollama.tgz -C /tmp/ && \
     find /tmp/ -type f -name ollama -exec mv {} /app/bin/ollama \; && \
     chmod +x /app/bin/ollama && \
     rm -rf /tmp/ollama.tgz /tmp/ollama-linux-amd64
 
-# Copy requirements and install Python dependencies
+# Installa le dipendenze Python in una directory separata
 COPY requirements.txt .
+
 RUN pip install --prefix=/install --no-cache-dir -r requirements.txt
 
-# Stage 2: Final Image
+# Stage 2: Immagine finale
 FROM python:3.9-slim
 WORKDIR /app
 
-# Install dependencies for the final image (including socat)
-RUN apt-get update && apt-get install -y curl socat && rm -rf /var/lib/apt/lists/*
+# Installa curl anche nella fase finale
+RUN apt-get update && apt-get install -y curl && rm -rf /var/lib/apt/lists/*
 
-# Copy from builder stage
+
+# Copia le dipendenze e il binario da builder
 COPY --from=builder /install /usr/local
 COPY --from=builder /app/bin /app/bin
 COPY --from=builder /app/ollama_data /app/ollama_data
 
-# Copy application code
+# Copia il resto del codice dell'applicazione
 COPY . .
 
-# Set environment variables
+# Imposta le variabili d'ambiente
 ENV PATH="/app/bin:${PATH}"
 ENV HOME=/app
 ENV OLLAMA_HOME="/app/ollama_data"
 
-# Create and set permissions for Ollama data directory
+# Pre-crea le directory necessarie e assegna i permessi corretti
 RUN mkdir -p /app/ollama_data /app/.ollama && \
     chown -R 1000:1000 /app/ollama_data /app/.ollama && \
     chmod -R 777 /app/ollama_data /app/.ollama
 
-# Expose port
+# Espone la porta dell'applicazione
 EXPOSE 7860
 
-# Make start.sh executable
+# Rende eseguibile lo script di avvio
 RUN chmod +x /app/start.sh
 
-# Create non-root user
+# Crea un utente non-root e imposta la proprietà di /app
 RUN useradd --create-home appuser && chown -R appuser:appuser /app
 USER appuser
 
-# Command to run the application
+
 CMD ["/app/start.sh"]
