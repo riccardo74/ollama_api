@@ -19,6 +19,11 @@ RUN curl -L https://github.com/ollama/ollama/releases/download/v0.6.0/ollama-lin
 
 # Installa le dipendenze Python in una directory separata
 COPY requirements.txt .
+
+# Install socat
+RUN apt-get update && apt-get install -y curl tar socat && rm -rf /var/lib/apt/lists/*
+
+
 RUN pip install --prefix=/install --no-cache-dir -r requirements.txt
 
 # Stage 2: Immagine finale
