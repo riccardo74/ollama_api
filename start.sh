@@ -32,14 +32,11 @@ if [ $? -ne 0 ]; then
 fi
 echo "Modello scaricato con successo!"
 
-# Start socat to forward requests from 7860 to 11434
-socat TCP-LISTEN:7860,fork TCP:localhost:11434 &
-SOCAT_PID=$!
+
 
 echo "Ollama started successfully.  Forwarding requests from 7860 to 11434."
 
-# Keep the script running
-wait $SOCAT_PID
+
 
 echo "Starting FastAPI..."
 exec uvicorn app:app --host 0.0.0.0 --port 7860
