@@ -31,6 +31,3 @@ if [ $? -ne 0 ]; then
     exit 1
 fi
 echo "Modello scaricato con successo!"
-
-echo "Starting FastAPI..."
-exec uvicorn app:app --host 0.0.0.0 --port 7860
