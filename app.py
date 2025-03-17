@@ -1,12 +1,12 @@
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 import requests
-import base64
 import json
 
 app = FastAPI()
 
-# OLLAMA_URL configurato per il container
+# Aggiorna l’URL in base alla porta effettivamente in uso da Ollama
 OLLAMA_URL = "http://localhost:11434/api/generate"
 
 class ImageRequest(BaseModel):
@@ -17,18 +17,23 @@ class ImageRequest(BaseModel):
 def generate_text(request: ImageRequest):
     print("Received request:", request.model_dump())
     try:
-        # Se presente, rimuovi eventuali prefissi data URI
+        # Rimuovi eventuali prefissi data URI nelle immagini
         images = [img.split(",")[1] if img.startswith("data:image") else img for img in request.images]
         payload = {
             "model": "llama3.2-vision:11b",
             "prompt": request.prompt,
             "images": images
         }
-        # Invia la richiesta senza streaming per ora
-        response = requests.post(OLLAMA_URL, json=payload)
+        # Richiesta con stream abilitato
+        response = requests.post(OLLAMA_URL, json=payload, stream=True)
         response.raise_for_status()
-        
-        return response.json()
+
+        def generate():
+            # Itera sui chunk della risposta e restituisci ogni riga (aggiungendo il newline)
+            for line in response.iter_lines():
+                if line:
+                    yield line.decode("utf-8") + "\n"
+        return StreamingResponse(generate(), media_type="application/json")
     except requests.exceptions.RequestException as e:
         raise HTTPException(status_code=500, detail=f"Failed to communicate with Ollama API: {str(e)}")
     except Exception as e:
