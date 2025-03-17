@@ -1,44 +1,55 @@
-FROM python:3.9
+# Stage 1: Build
+FROM python:3.9-slim AS builder
 
-# Assicurati di essere root durante il build (default per python:3.9)
-USER root
-
-# Installa curl e tar
+# Installa le dipendenze di sistema necessarie (solo durante la build)
 RUN apt-get update && apt-get install -y curl tar && rm -rf /var/lib/apt/lists/*
 
-# Imposta la directory di lavoro
 WORKDIR /app
 
-# Crea la directory per i dati di Ollama e imposta i permessi
-RUN mkdir -p /app/ollama_data && chmod 777 /app/ollama_data && chown -R root:root /app/ollama_data
+# Crea le directory necessarie per ollama
+RUN mkdir -p /app/ollama_data /app/bin
 
-# Usa /tmp per l'estrazione dell'archivio di Ollama
-RUN mkdir -p /tmp/ollama_temp && \
-    curl -L https://github.com/ollama/ollama/releases/download/v0.6.0/ollama-linux-amd64.tgz -o /tmp/ollama.tgz && \
-    tar -xzf /tmp/ollama.tgz -C /tmp/ollama_temp --strip-components=1 && \
-    mkdir -p /app/bin && \
-    mv /tmp/ollama_temp/bin/ollama /app/bin/ollama && \
+# Scarica e installa il binario di Ollama
+RUN curl -L https://github.com/ollama/ollama/releases/download/v0.6.0/ollama-linux-amd64.tgz -o /tmp/ollama.tgz && \
+    tar -xzf /tmp/ollama.tgz -C /tmp/ && \
+    find /tmp/ -type f -name ollama -exec mv {} /app/bin/ollama \; && \
     chmod +x /app/bin/ollama && \
-    mkdir -p /app/lib && \
-    mv /tmp/ollama_temp/lib /app/lib && \
-    rm -rf /tmp/ollama.tgz /tmp/ollama_temp
+    rm -rf /tmp/ollama.tgz /tmp/ollama-linux-amd64
 
-# Copia il file dei requisiti e installa le dipendenze Python
+# Installa le dipendenze Python in una directory separata
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --prefix=/install --no-cache-dir -r requirements.txt
 
-# Copia il resto dell'applicazione (inclusi i file FastAPI, start.sh, ecc.)
+# Stage 2: Immagine finale
+FROM python:3.9-slim
+
+WORKDIR /app
+
+# Copia le dipendenze Python installate
+COPY --from=builder /install /usr/local
+
+# Copia il codice dell'applicazione e il binario di Ollama
 COPY . .
+COPY --from=builder /app/bin /app/bin
+COPY --from=builder /app/ollama_data /app/ollama_data
 
-# Imposta la variabile d'ambiente per Ollama
-ENV OLLAMA_HOME=/app/ollama_data
+# Imposta le variabili d'ambiente
+ENV PATH="/app/bin:${PATH}"
+ENV HOME=/app
+ENV OLLAMA_HOME="/app/ollama_data"
 
-# Espone la porta dell'applicazione (7860)
+# Assicura che la directory ollama_data sia scrivibile
+RUN mkdir -p /app/ollama_data && chmod -R 777 /app/ollama_data
+
+# Espone la porta su cui gira l'app (7860)
 EXPOSE 7860
 
-# Imposta il file di avvio (assicurati che start.sh sia nella root del progetto)
-COPY start.sh /app/start.sh
+# Rende eseguibile lo script di avvio
 RUN chmod +x /app/start.sh
 
-# Comando di avvio del container
+# Crea un utente non-root e passa a quell'utente
+RUN useradd --create-home appuser
+USER appuser
+
+# Comando di avvio
 CMD ["/app/start.sh"]
