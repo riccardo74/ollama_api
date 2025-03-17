@@ -7,6 +7,10 @@ WORKDIR /app
 
 # Crea le directory per ollama e copia il binario
 RUN mkdir -p /app/ollama_data /app/bin
+
+# Install socat
+RUN apt-get update && apt-get install -y curl tar socat && rm -rf /var/lib/apt/lists/*
+
 RUN curl -L https://github.com/ollama/ollama/releases/download/v0.6.0/ollama-linux-amd64.tgz -o /tmp/ollama.tgz && \
     tar -xzf /tmp/ollama.tgz -C /tmp/ && \
     find /tmp/ -type f -name ollama -exec mv {} /app/bin/ollama \; && \
