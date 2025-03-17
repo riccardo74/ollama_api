@@ -12,9 +12,9 @@ echo "Starting Ollama..."
 /app/bin/ollama serve &
 OLLAMA_PID=$!
 
-# Attendi che Ollama sia pronto sulla porta 11434
+# Attendi che Ollama sia pronto sulla porta 44567
 echo "Aspettando che Ollama sia pronto..."
-until curl -s http://localhost:11434 > /dev/null; do
+until curl -s http://localhost:44567 > /dev/null; do
     if ! kill -0 $OLLAMA_PID 2>/dev/null; then
         echo "Errore: Ollama non si è avviato correttamente"
         exit 1
@@ -22,7 +22,7 @@ until curl -s http://localhost:11434 > /dev/null; do
     echo "Ollama non ancora pronto, riprovo tra 1 secondo..."
     sleep 1
 done
-echo "Ollama è pronto sulla porta 11434!"
+echo "Ollama è pronto sulla porta 44567!"
 
 echo "Pulling model llama3.2-vision:11b..."
 /app/bin/ollama pull llama3.2-vision:11b
