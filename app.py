@@ -7,7 +7,7 @@ import json
 app = FastAPI()
 
 # OLLAMA_URL configurato per il container
-OLLAMA_URL = "http://localhost:11434/api/generate"
+OLLAMA_URL = "http://localhost:44567/api/generate"
 
 class ImageRequest(BaseModel):
     prompt: str
