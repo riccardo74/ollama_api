@@ -32,7 +32,7 @@ async def process_job(job_id: str, payload: dict):
 async def submit_job(request: ImageRequest):
     job_id = str(uuid.uuid4())
     payload = {
-        "model": "llama3.2-vision:11b",
+        "model": "llama3.2-vision:11b-instruct-q4_K_M",
         "prompt": request.prompt,
         "images": [img.split(",")[1] if img.startswith("data:image") else img for img in request.images]
     }
