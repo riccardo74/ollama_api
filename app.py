@@ -32,6 +32,7 @@ def generate_text(request: ImageRequest):
             # Itera sui chunk della risposta e restituisci ogni riga (aggiungendo il newline)
             for line in response.iter_lines():
                 if line:
+                    print("Sending chunk:", line.decode("utf-8"))
                     yield line.decode("utf-8") + "\n"
         return StreamingResponse(generate(), media_type="application/json")
     except requests.exceptions.RequestException as e:
