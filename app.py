@@ -17,7 +17,7 @@ async def process_job(job_id: str, payload: dict):
     try:
         print(f"Invio a Ollama: {payload}")
         async with aiohttp.ClientSession() as session:
-            async with session.post(OLLAMA_URL, json=payload, timeout=aiohttp.ClientTimeout(total=3600)) as response:
+            async with session.post(OLLAMA_URL, json=payload, timeout=aiohttp.ClientTimeout(total=10800)) as response:
                 response.raise_for_status()
                 result = await response.json()
         print(f"Risposta da Ollama: {result}")
