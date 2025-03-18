@@ -25,7 +25,7 @@ done
 echo "Ollama è pronto sulla porta 11434!"
 
 echo "Pulling model llama3.2-vision:11b..."
-/app/bin/ollama pull llama3.2-vision:11b
+/app/bin/ollama pull llama3.2-vision:11b-q4
 if [ $? -ne 0 ]; then
     echo "Errore durante il pull del modello"
     exit 1
