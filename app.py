@@ -1,6 +1,6 @@
 from fastapi import FastAPI, HTTPException
 import asyncio
-import requests
+import aiohttp
 import uuid
 from pydantic import BaseModel
 from collections import defaultdict
@@ -15,23 +15,24 @@ class ImageRequest(BaseModel):
 
 async def process_job(job_id: str, payload: dict):
     try:
-        print(f"Invio a Ollama: {payload}")  # Debug
-        response = requests.post(OLLAMA_URL, json=payload, stream=False, timeout=3600)
-        response.raise_for_status()
-        result = response.json()
-        print(f"Risposta da Ollama: {result}")  # Debug
+        print(f"Invio a Ollama: {payload}")
+        async with aiohttp.ClientSession() as session:
+            async with session.post(OLLAMA_URL, json=payload, timeout=aiohttp.ClientTimeout(total=3600)) as response:
+                response.raise_for_status()
+                result = await response.json()
+        print(f"Risposta da Ollama: {result}")
         jobs[job_id]["status"] = "completed"
         jobs[job_id]["result"] = result.get("response", "")
     except Exception as e:
         jobs[job_id]["status"] = "failed"
         jobs[job_id]["error"] = str(e)
-        print(f"Errore in process_job: {e}")  # Debug
+        print(f"Errore in process_job: {e}")
 
 @app.post("/api/submit")
 async def submit_job(request: ImageRequest):
     job_id = str(uuid.uuid4())
     payload = {
-        "model": "llama3.2-vision:11b",  # Assicurati che questo sia presente
+        "model": "llama3.2-vision:11b",
         "prompt": request.prompt,
         "images": [img.split(",")[1] if img.startswith("data:image") else img for img in request.images]
     }
