@@ -1,14 +1,13 @@
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
-import requests
-import json
-import uuid
 import asyncio
+import requests
+import uuid
+from pydantic import BaseModel
 from collections import defaultdict
 
 app = FastAPI()
 OLLAMA_URL = "http://localhost:11434/api/generate"
-jobs = defaultdict(dict)  # Dizionario per salvare stato e risultati dei job
+jobs = defaultdict(dict)
 
 class ImageRequest(BaseModel):
     prompt: str
@@ -16,7 +15,7 @@ class ImageRequest(BaseModel):
 
 async def process_job(job_id: str, payload: dict):
     try:
-        response = requests.post(OLLAMA_URL, json=payload, stream=False, timeout=3600)  # Timeout di 1 ora
+        response = requests.post(OLLAMA_URL, json=payload, stream=False, timeout=3600)
         response.raise_for_status()
         result = response.json()
         jobs[job_id]["status"] = "completed"
@@ -27,14 +26,14 @@ async def process_job(job_id: str, payload: dict):
 
 @app.post("/api/submit")
 async def submit_job(request: ImageRequest):
-    job_id = str(uuid.uuid4())  # Genera un ID univoco
+    job_id = str(uuid.uuid4())
     payload = {
         "model": "llama3.2-vision:11b",
         "prompt": request.prompt,
         "images": [img.split(",")[1] if img.startswith("data:image") else img for img in request.images]
     }
     jobs[job_id] = {"status": "pending", "result": None, "error": None}
-    asyncio.create_task(process_job(job_id, payload))  # Elabora in background
+    asyncio.create_task(process_job(job_id, payload))  # Elaborazione in background
     return {"job_id": job_id, "status": "submitted"}
 
 @app.get("/api/result/{job_id}")
