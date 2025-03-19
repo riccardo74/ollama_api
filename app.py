@@ -63,12 +63,12 @@ def get_result(base_url, job_id, timeout=120):
         response = requests.get(f"{base_url}/api/result/{job_id}", verify=True, timeout=timeout)
         response.raise_for_status()
         result = response.json()
-        # Se il risultato è una stringa, proviamo a interpretarla come JSON o la incapsuliamo in un dizionario
+        # Se il risultato è una stringa, prova a decodificarla come JSON
         if isinstance(result, str):
             try:
                 result = json.loads(result)
             except json.JSONDecodeError:
-                # Incapsula la stringa in un dizionario
+                # Se non riesce a decodificarlo, incapsula la stringa in un dizionario
                 result = {"status": "failed", "result": None, "error": result}
         print(f"Risposta ricevuta: {result}")
         return result
