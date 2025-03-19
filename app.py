@@ -57,7 +57,23 @@ async def submit_job(request: ImageRequest):
     return {"job_id": job_id, "status": "submitted"}
 
 @app.get("/api/result/{job_id}")
-def get_result(job_id: str):
-    if job_id not in jobs:
-        raise HTTPException(status_code=404, detail="Job not found")
-    return jobs[job_id]
+def get_result(base_url, job_id, timeout=120):
+    try:
+        print(f"Interrogando {base_url}/api/result/{job_id}...")
+        response = requests.get(f"{base_url}/api/result/{job_id}", verify=True, timeout=timeout)
+        response.raise_for_status()
+        result = response.json()
+        # Se il risultato è una stringa, proviamo a interpretarla come JSON o la incapsuliamo in un dizionario
+        if isinstance(result, str):
+            try:
+                result = json.loads(result)
+            except json.JSONDecodeError:
+                # Incapsula la stringa in un dizionario
+                result = {"status": "failed", "result": None, "error": result}
+        print(f"Risposta ricevuta: {result}")
+        return result
+    except requests.exceptions.RequestException as e:
+        print(f"Errore nella richiesta GET: {e}")
+        if 'response' in locals():
+            print(f"Contenuto della risposta: {response.text}")
+        return {"status": "error", "error": str(e)}
