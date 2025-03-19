@@ -40,7 +40,11 @@ async def process_job(job_id: str, payload: dict):
 
         print(f"Risposta da Ollama: {result}")
         jobs[job_id]["status"] = "completed"
-        jobs[job_id]["result"] = result.get("response", "")
+        if isinstance(result, dict):
+            jobs[job_id]["result"] = result.get("response", "")
+        else:
+            jobs[job_id]["result"] = result
+
     except Exception as e:
         jobs[job_id]["status"] = "failed"
         jobs[job_id]["error"] = str(e)
@@ -62,5 +66,7 @@ async def submit_job(request: ImageRequest):
 def get_result(job_id: str):
     if job_id not in jobs:
         raise HTTPException(status_code=404, detail="Job not found")
-    return jobs[job_id]
-
+    # Log di debug: stampa le informazioni sul job
+    job_info = jobs[job_id]
+    print(f"DEBUG - Job {job_id}: {job_info}")
+    return job_info
