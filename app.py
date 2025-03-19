@@ -58,7 +58,7 @@ async def submit_job(request: ImageRequest):
     return {"job_id": job_id, "status": "submitted"}
 
 @app.get("/api/result/{job_id}")
-def get_result(base_url, job_id, timeout=120):
+def get_result(job_id, timeout=120):
     try:
         print(f"Interrogando {base_url}/api/result/{job_id}...")
         response = requests.get(f"{base_url}/api/result/{job_id}", verify=True, timeout=timeout)
