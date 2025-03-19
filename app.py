@@ -19,7 +19,23 @@ async def process_job(job_id: str, payload: dict):
         async with aiohttp.ClientSession() as session:
             async with session.post(OLLAMA_URL, json=payload, timeout=aiohttp.ClientTimeout(total=10800)) as response:
                 response.raise_for_status()
-                result = await response.json()
+                content_type = response.headers.get("Content-Type", "")
+                if "application/x-ndjson" in content_type:
+                    # Leggi il testo intero e dividi per righe
+                    text = await response.text()
+                    result_lines = []
+                    for line in text.splitlines():
+                        if line.strip():
+                            try:
+                                data = json.loads(line)
+                                # Assumiamo che ogni linea contenga un campo "response"
+                                result_lines.append(data.get("response", ""))
+                            except Exception as e:
+                                print("Errore nel parsing di una linea NDJSON:", e)
+                    result = "".join(result_lines)
+                else:
+                    result = await response.json()
+
         print(f"Risposta da Ollama: {result}")
         jobs[job_id]["status"] = "completed"
         jobs[job_id]["result"] = result.get("response", "")
