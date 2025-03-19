@@ -5,6 +5,7 @@ import uuid
 from pydantic import BaseModel
 from collections import defaultdict
 import json
+import requests
 
 app = FastAPI()
 OLLAMA_URL = "http://localhost:11434/api/generate"
