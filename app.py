@@ -11,9 +11,11 @@ app = FastAPI()
 OLLAMA_URL = "http://localhost:11434/api/generate"
 jobs = defaultdict(dict)
 
+# Modello aggiornato con il campo callback_url
 class ImageRequest(BaseModel):
     prompt: str
     images: list[str]
+    callback_url: str | None = None
 
 async def process_job(job_id: str, payload: dict):
     try:
@@ -25,25 +27,28 @@ async def process_job(job_id: str, payload: dict):
                 if "application/x-ndjson" in content_type:
                     # Leggi il testo intero e dividi per righe
                     text = await response.text()
-                    result_lines = []
-                    for line in text.splitlines():
-                        if line.strip():
-                            try:
-                                data = json.loads(line)
-                                # Assumiamo che ogni linea contenga un campo "response"
-                                result_lines.append(data.get("response", ""))
-                            except Exception as e:
-                                print("Errore nel parsing di una linea NDJSON:", e)
+                    result_lines = [json.loads(line).get("response", "") for line in text.splitlines() if line.strip()]
                     result = "".join(result_lines)
                 else:
                     result = await response.json()
 
-        print(f"Risposta da Ollama: {result}")
-        jobs[job_id]["status"] = "completed"
-        if isinstance(result, dict):
-            jobs[job_id]["result"] = result.get("response", "")
-        else:
-            jobs[job_id]["result"] = result
+            print(f"Risposta da Ollama: {result}")
+            # Normalizza il risultato come stringa
+            jobs[job_id]["status"] = "completed"
+            jobs[job_id]["result"] = result if isinstance(result, str) else result.get("response", "")
+
+            # Aggiungi il supporto per il webhook
+            callback_url = payload.get("callback_url")
+            if callback_url:
+                print(f"Invio webhook a {callback_url} per job {job_id}")
+                async with session.post(
+                    callback_url,
+                    json={"job_id": job_id, "result": jobs[job_id]["result"]}
+                ) as webhook_response:
+                    if webhook_response.status != 200:
+                        print(f"Errore nell'invio del webhook: {webhook_response.status}")
+                    else:
+                        print(f"Webhook inviato con successo a {callback_url}")
 
     except Exception as e:
         jobs[job_id]["status"] = "failed"
@@ -56,7 +61,8 @@ async def submit_job(request: ImageRequest):
     payload = {
         "model": "llama3.2-vision:11b-instruct-q4_K_M",
         "prompt": request.prompt,
-        "images": [img.split(",")[1] if img.startswith("data:image") else img for img in request.images]
+        "images": [img.split(",")[1] if img.startswith("data:image") else img for img in request.images],
+        "callback_url": request.dict().get("callback_url")  # Passa il callback_url al payload
     }
     jobs[job_id] = {"status": "pending", "result": None, "error": None}
     asyncio.create_task(process_job(job_id, payload))
@@ -70,3 +76,8 @@ def get_result(job_id: str):
     job_info = jobs[job_id]
     print(f"DEBUG - Job {job_id}: {job_info}")
     return job_info
+
+if __name__ == "__main__":
+    import uvicorn
+    print("Starting OCR Server")
+    uvicorn.run(app, host="0.0.0.0", port=7860)
