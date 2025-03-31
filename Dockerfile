@@ -23,7 +23,8 @@ FROM python:3.10-slim
 WORKDIR /app
 
 # Installa curl anche nella fase finale
-RUN apt-get update && apt-get install -y curl && rm -rf /var/lib/apt/lists/*
+#RUN apt-get update && apt-get install -y curl && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y curl socat && rm -rf /var/lib/apt/lists/*
 
 # Copia le dipendenze e il binario da builder
 COPY --from=builder /install /usr/local
