@@ -6,14 +6,15 @@ from pydantic import BaseModel
 from collections import defaultdict
 import json
 import logging
+from logging.handlers import RotatingFileHandler
 
-# Configurazione del logging
+# Configurazione del logging con rotazione e job_id nel formato
 logging.basicConfig(
     level=logging.DEBUG,
-    format='%(asctime)s - %(levelname)s - %(message)s',
+    format='%(asctime)s - %(levelname)s - [Job %(job_id)s] - %(message)s',
     handlers=[
-        logging.FileHandler("server.log"),  # Salva i log in un file
-        logging.StreamHandler()  # Mostra i log anche su console
+        RotatingFileHandler("server.log", maxBytes=10*1024*1024, backupCount=5),  # 10 MB per file, 5 backup
+        logging.StreamHandler()  # Output su console
     ]
 )
 logger = logging.getLogger(__name__)
@@ -30,41 +31,44 @@ class ImageRequest(BaseModel):
 async def process_job(job_id: str, payload: dict):
     """Elabora il job OCR e invia il webhook se richiesto."""
     try:
-        logger.debug("Invio a Ollama per job %s: %s", job_id, json.dumps(payload, indent=4))
+        logger.debug("Invio a Ollama per job: %s", json.dumps(payload, indent=4), extra={"job_id": job_id})
         async with aiohttp.ClientSession() as session:
             async with session.post(OLLAMA_URL, json=payload, timeout=aiohttp.ClientTimeout(total=10800)) as response:
                 response.raise_for_status()
                 content_type = response.headers.get("Content-Type", "")
-                logger.debug("Content-Type ricevuto per job %s: %s", job_id, content_type)
+                logger.debug("Content-Type ricevuto: %s", content_type, extra={"job_id": job_id})
+                logger.debug("Intestazioni ricevute: %s", dict(response.headers), extra={"job_id": job_id})
                 if "application/x-ndjson" in content_type:
                     text = await response.text()
-                    logger.debug("Risposta NDJSON grezza per job %s: %s", job_id, text)
+                    logger.debug("Risposta NDJSON grezza: %s", text, extra={"job_id": job_id})
                     result_lines = [json.loads(line).get("response", "") for line in text.splitlines() if line.strip()]
                     result = "".join(result_lines)
                 else:
                     result = await response.json()
-                    logger.debug("Risposta JSON grezza per job %s: %s", job_id, json.dumps(result, indent=4))
+                    logger.debug("Risposta JSON grezza: %s", json.dumps(result, indent=4), extra={"job_id": job_id})
 
-            logger.info("Risposta elaborata da Ollama per job %s: %s", job_id, result)
+            logger.info("Risposta elaborata da Ollama: %s", result, extra={"job_id": job_id})
             jobs[job_id]["status"] = "completed"
             jobs[job_id]["result"] = result if isinstance(result, str) else result.get("response", "")
 
             callback_url = payload.get("callback_url")
             if callback_url:
-                logger.info("Invio webhook a %s per job %s", callback_url, job_id)
+                logger.info("Invio webhook a %s", callback_url, extra={"job_id": job_id})
                 async with session.post(
                     callback_url,
                     json={"job_id": job_id, "result": jobs[job_id]["result"]}
                 ) as webhook_response:
                     if webhook_response.status != 200:
-                        logger.error("Errore nell'invio del webhook per job %s: %d", job_id, webhook_response.status)
+                        logger.error(
+                            "Errore nell'invio del webhook: %d", webhook_response.status, extra={"job_id": job_id}
+                        )
                     else:
-                        logger.info("Webhook inviato con successo a %s per job %s", callback_url, job_id)
+                        logger.info("Webhook inviato con successo a %s", callback_url, extra={"job_id": job_id})
 
     except Exception as e:
         jobs[job_id]["status"] = "failed"
         jobs[job_id]["error"] = str(e)
-        logger.error("Errore in process_job per job %s: %s", job_id, e)
+        logger.error("Errore in process_job: %s", e, exc_info=True, extra={"job_id": job_id})
 
 @app.post("/api/submit")
 async def submit_job(request: ImageRequest):
@@ -76,20 +80,21 @@ async def submit_job(request: ImageRequest):
         "callback_url": request.dict().get("callback_url")
     }
     jobs[job_id] = {"status": "pending", "result": None, "error": None}
-    logger.info("Job %s submitted con payload: %s", job_id, json.dumps(payload, indent=4))
+    logger.info("Job submitted con payload: %s", json.dumps(payload, indent=4), extra={"job_id": job_id})
     asyncio.create_task(process_job(job_id, payload))
     return {"job_id": job_id, "status": "submitted"}
 
 @app.get("/api/result/{job_id}")
 def get_result(job_id: str):
     if job_id not in jobs:
-        logger.warning("Job %s non trovato", job_id)
+        logger.warning("Job non trovato", extra={"job_id": job_id})
         raise HTTPException(status_code=404, detail="Job not found")
     job_info = jobs[job_id]
-    logger.debug("Richiesta risultato per job %s: %s", job_id, json.dumps(job_info, indent=4))
+    logger.debug("Richiesta risultato: %s", json.dumps(job_info, indent=4), extra={"job_id": job_id})
     return job_info
 
 if __name__ == "__main__":
     import uvicorn
-    logger.info("Avvio del server OCR su porta 7860")
+    # Log di avvio senza job_id specifico (usiamo un placeholder o omettiamo il campo)
+    logger.info("Avvio del server OCR su porta 7860", extra={"job_id": "N/A"})
     uvicorn.run(app, host="0.0.0.0", port=7860)
