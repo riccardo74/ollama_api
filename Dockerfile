@@ -1,5 +1,4 @@
 # Stage 1: Build
-#FROM python:3.9-slim AS builder
 FROM python:3.10-slim AS builder
 
 # Installa dipendenze di sistema necessarie (curl e tar)
@@ -9,7 +8,6 @@ WORKDIR /app
 # Crea le directory per ollama e copia il binario
 RUN mkdir -p /app/ollama_data /app/bin
 
-
 RUN curl -L https://github.com/ollama/ollama/releases/download/v0.6.2/ollama-linux-amd64.tgz -o /tmp/ollama.tgz && \
     tar -xzf /tmp/ollama.tgz -C /tmp/ && \
     find /tmp/ -type f -name ollama -exec mv {} /app/bin/ollama \; && \
@@ -18,16 +16,14 @@ RUN curl -L https://github.com/ollama/ollama/releases/download/v0.6.2/ollama-lin
 
 # Installa le dipendenze Python in una directory separata
 COPY requirements.txt .
-
 RUN pip install --prefix=/install --no-cache-dir -r requirements.txt
 
 # Stage 2: Immagine finale
-FROM python:3.9-slim
+FROM python:3.10-slim
 WORKDIR /app
 
 # Installa curl anche nella fase finale
 RUN apt-get update && apt-get install -y curl && rm -rf /var/lib/apt/lists/*
-
 
 # Copia le dipendenze e il binario da builder
 COPY --from=builder /install /usr/local
@@ -56,6 +52,5 @@ RUN chmod +x /app/start.sh
 # Crea un utente non-root e imposta la proprietà di /app
 RUN useradd --create-home appuser && chown -R appuser:appuser /app
 USER appuser
-
 
 CMD ["/app/start.sh"]
