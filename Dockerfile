@@ -9,7 +9,7 @@ WORKDIR /app
 RUN mkdir -p /app/ollama_data /app/bin
 
 
-RUN curl -L https://github.com/ollama/ollama/releases/download/v0.6.0/ollama-linux-amd64.tgz -o /tmp/ollama.tgz && \
+RUN curl -L https://github.com/ollama/ollama/releases/download/v0.6.2/ollama-linux-amd64.tgz -o /tmp/ollama.tgz && \
     tar -xzf /tmp/ollama.tgz -C /tmp/ && \
     find /tmp/ -type f -name ollama -exec mv {} /app/bin/ollama \; && \
     chmod +x /app/bin/ollama && \
