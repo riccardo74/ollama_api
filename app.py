@@ -23,10 +23,12 @@ app = FastAPI()
 OLLAMA_URL = "http://localhost:11434/api/generate"
 jobs = defaultdict(dict)
 
+# Aggiorniamo il modello per accettare opzionalmente un job_id
 class ImageRequest(BaseModel):
     prompt: str
     images: list[str]
     callback_url: str | None = None
+    job_id: str | None = None  # Nuovo campo opzionale
 
 async def process_job(job_id: str, payload: dict):
     """Elabora il job OCR e invia il webhook se richiesto."""
@@ -72,12 +74,13 @@ async def process_job(job_id: str, payload: dict):
 
 @app.post("/api/submit")
 async def submit_job(request: ImageRequest):
-    job_id = str(uuid.uuid4())
+    # Se il client ha già inviato un job_id, usalo; altrimenti generane uno nuovo.
+    job_id = request.job_id if request.job_id is not None else str(uuid.uuid4())
     payload = {
         "model": "llama3.2-vision:11b-instruct-q4_K_M",
         "prompt": request.prompt,
         "images": [img.split(",")[1] if img.startswith("data:image") else img for img in request.images],
-        "callback_url": request.dict().get("callback_url")
+        "callback_url": request.callback_url  # Utilizziamo direttamente il campo
     }
     jobs[job_id] = {"status": "pending", "result": None, "error": None}
     logger.info("Job submitted con payload: %s", json.dumps(payload, indent=4), extra={"job_id": job_id})
@@ -95,6 +98,5 @@ def get_result(job_id: str):
 
 if __name__ == "__main__":
     import uvicorn
-    # Log di avvio senza job_id specifico (usiamo un placeholder o omettiamo il campo)
     logger.info("Avvio del server OCR su porta 7860", extra={"job_id": "N/A"})
     uvicorn.run(app, host="0.0.0.0", port=7860)
