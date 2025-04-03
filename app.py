@@ -8,13 +8,13 @@ import json
 import logging
 from logging.handlers import RotatingFileHandler
 
-# Configurazione del logging con rotazione e job_id nel formato
+# Configurazione del logging con rotazione e con il campo extra "job_id"
 logging.basicConfig(
     level=logging.DEBUG,
     format='%(asctime)s - %(levelname)s - [Job %(job_id)s] - %(message)s',
     handlers=[
-        RotatingFileHandler("server.log", maxBytes=10*1024*1024, backupCount=5),  # 10 MB per file, 5 backup
-        logging.StreamHandler()  # Output su console
+        RotatingFileHandler("server.log", maxBytes=10*1024*1024, backupCount=5),
+        logging.StreamHandler()
     ]
 )
 logger = logging.getLogger(__name__)
@@ -23,12 +23,12 @@ app = FastAPI()
 OLLAMA_URL = "http://localhost:11434/api/generate"
 jobs = defaultdict(dict)
 
-# Aggiorniamo il modello per accettare opzionalmente un job_id
+# Modello di richiesta aggiornato con un campo opzionale "job_id"
 class ImageRequest(BaseModel):
     prompt: str
     images: list[str]
     callback_url: str | None = None
-    job_id: str | None = None  # Nuovo campo opzionale
+    job_id: str | None = None  # Campo opzionale: se presente, verrà usato come job_id
 
 async def process_job(job_id: str, payload: dict):
     """Elabora il job OCR e invia il webhook se richiesto."""
@@ -61,9 +61,7 @@ async def process_job(job_id: str, payload: dict):
                     json={"job_id": job_id, "result": jobs[job_id]["result"]}
                 ) as webhook_response:
                     if webhook_response.status != 200:
-                        logger.error(
-                            "Errore nell'invio del webhook: %d", webhook_response.status, extra={"job_id": job_id}
-                        )
+                        logger.error("Errore nell'invio del webhook: %d", webhook_response.status, extra={"job_id": job_id})
                     else:
                         logger.info("Webhook inviato con successo a %s", callback_url, extra={"job_id": job_id})
 
@@ -73,14 +71,14 @@ async def process_job(job_id: str, payload: dict):
         logger.error("Errore in process_job: %s", e, exc_info=True, extra={"job_id": job_id})
 
 @app.post("/api/submit")
-async def submit_job(request: ImageRequest):
-    # Se il client ha già inviato un job_id, usalo; altrimenti generane uno nuovo.
+async def submit_job_endpoint(request: ImageRequest):
+    # Usa il job_id fornito dal client se presente, altrimenti ne genera uno nuovo
     job_id = request.job_id if request.job_id is not None else str(uuid.uuid4())
     payload = {
         "model": "llama3.2-vision:11b-instruct-q4_K_M",
         "prompt": request.prompt,
         "images": [img.split(",")[1] if img.startswith("data:image") else img for img in request.images],
-        "callback_url": request.callback_url  # Utilizziamo direttamente il campo
+        "callback_url": request.callback_url
     }
     jobs[job_id] = {"status": "pending", "result": None, "error": None}
     logger.info("Job submitted con payload: %s", json.dumps(payload, indent=4), extra={"job_id": job_id})
