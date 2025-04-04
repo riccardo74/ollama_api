@@ -30,10 +30,17 @@ class ImageRequest(BaseModel):
     callback_url: str | None = None
     job_id: str | None = None  # Campo opzionale: se presente, verrà usato come job_id
 
+def truncate_images(payload: dict) -> dict:
+    """Tronca il campo 'images' a 30 caratteri per il logging."""
+    truncated_payload = payload.copy()
+    if "images" in truncated_payload:
+        truncated_payload["images"] = [img[:30] + "..." if len(img) > 30 else img for img in truncated_payload["images"]]
+    return truncated_payload
+
 async def process_job(job_id: str, payload: dict):
     """Elabora il job OCR e invia il webhook se richiesto."""
     try:
-        logger.debug("Invio a Ollama per job: %s", json.dumps(payload, indent=4), extra={"job_id": job_id})
+        logger.debug("Invio a Ollama per job: %s", json.dumps(truncate_images(payload), indent=4), extra={"job_id": job_id})
         async with aiohttp.ClientSession() as session:
             async with session.post(OLLAMA_URL, json=payload, timeout=aiohttp.ClientTimeout(total=10800)) as response:
                 response.raise_for_status()
@@ -62,8 +69,10 @@ async def process_job(job_id: str, payload: dict):
                 ) as webhook_response:
                     if webhook_response.status != 200:
                         logger.error("Errore nell'invio del webhook: %d", webhook_response.status, extra={"job_id": job_id})
+                        jobs[job_id]["webhook_status"] = f"failed: {webhook_response.status}"
                     else:
-                        logger.info("Webhook inviato con successo a %s", callback_url, extra={"job_id": job_id})
+                        logger.info("Job completato e webhook inviato con successo a %s", callback_url, extra={"job_id": job_id})
+                        jobs[job_id]["webhook_status"] = "success"
 
     except Exception as e:
         jobs[job_id]["status"] = "failed"
@@ -81,7 +90,7 @@ async def submit_job_endpoint(request: ImageRequest):
         "callback_url": request.callback_url
     }
     jobs[job_id] = {"status": "pending", "result": None, "error": None}
-    logger.info("Job submitted con payload: %s", json.dumps(payload, indent=4), extra={"job_id": job_id})
+    logger.info("Job submitted con payload: %s", json.dumps(truncate_images(payload), indent=4), extra={"job_id": job_id})
     asyncio.create_task(process_job(job_id, payload))
     return {"job_id": job_id, "status": "submitted"}
 
