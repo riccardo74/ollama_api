@@ -20,12 +20,13 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+# Inizializzazione dell'app FastAPI
 app = FastAPI()
 OLLAMA_URL = "http://localhost:11434/api/generate"
 jobs = defaultdict(dict)
 job_queue = asyncio.Queue()
 
-# Modello di richiesta
+# Modello di richiesta con campi opzionali
 class ImageRequest(BaseModel):
     prompt: str
     images: list[str]
@@ -41,25 +42,21 @@ def truncate_images(payload: dict) -> dict:
 
 async def process_job(job_id: str, payload: dict):
     """Elabora il job OCR e invia il webhook se richiesto."""
-    start_time = time.time()  # Tempo di inizio elaborazione
+    start_time = time.time()
     jobs[job_id]["processing_start_time"] = start_time
     jobs[job_id]["status"] = "processing"
     logger.info("Inizio elaborazione job dalla coda", extra={"job_id": job_id})
 
     try:
         async with aiohttp.ClientSession() as session:
-            # Timeout calcolato dall'inizio dell'elaborazione
-            timeout_seconds = 21600  # 6 ore
-            async with session.post(OLLAMA_URL, json=payload) as response:
-                # Controlla manualmente il timeout durante l'attesa della risposta
-                elapsed_time = time.time() - start_time
-                if elapsed_time > timeout_seconds:
-                    raise asyncio.TimeoutError("Processing timed out")
-
+            # Timeout di 6 ore per la richiesta a Ollama
+            timeout = aiohttp.ClientTimeout(total=21600)  # 6 ore
+            async with session.post(OLLAMA_URL, json=payload, timeout=timeout) as response:
                 response.raise_for_status()
                 content_type = response.headers.get("Content-Type", "")
                 logger.debug("Content-Type ricevuto: %s", content_type, extra={"job_id": job_id})
                 logger.debug("Intestazioni ricevute: %s", dict(response.headers), extra={"job_id": job_id})
+
                 if "application/x-ndjson" in content_type:
                     text = await response.text()
                     logger.debug("Risposta NDJSON grezza: %s", text, extra={"job_id": job_id})
@@ -73,6 +70,7 @@ async def process_job(job_id: str, payload: dict):
             jobs[job_id]["status"] = "completed"
             jobs[job_id]["result"] = result if isinstance(result, str) else result.get("response", "")
 
+            # Invio del webhook, se specificato
             callback_url = payload.get("callback_url")
             if callback_url:
                 logger.info("Invio webhook a %s", callback_url, extra={"job_id": job_id})
@@ -80,10 +78,11 @@ async def process_job(job_id: str, payload: dict):
                     try:
                         async with session.post(
                             callback_url,
-                            json={"job_id": job_id, "result": jobs[job_id]["result"]}
+                            json={"job_id": job_id, "result": jobs[job_id]["result"]},
+                            timeout=aiohttp.ClientTimeout(total=30)  # 30 secondi per il webhook
                         ) as webhook_response:
                             if webhook_response.status == 200:
-                                logger.info("Job completato e webhook inviato con successo a %s", callback_url, extra={"job_id": job_id})
+                                logger.info("Webhook inviato con successo a %s", callback_url, extra={"job_id": job_id})
                                 jobs[job_id]["webhook_status"] = "success"
                                 break
                             else:
@@ -106,7 +105,7 @@ async def process_job(job_id: str, payload: dict):
         logger.error("Errore in process_job: %s", e, exc_info=True, extra={"job_id": job_id})
 
 async def process_jobs_from_queue():
-    """Worker che processa i job dalla coda."""
+    """Worker che processa i job dalla coda in modo sequenziale."""
     while True:
         job_id, payload = await job_queue.get()
         await process_job(job_id, payload)
@@ -123,7 +122,13 @@ async def submit_job_endpoint(request: ImageRequest):
         "images": [img.split(",")[1] if img.startswith("data:image") else img for img in request.images],
         "callback_url": request.callback_url
     }
-    jobs[job_id] = {"status": "queued", "result": None, "error": None, "start_time": time.time(), "webhook_status": None}
+    jobs[job_id] = {
+        "status": "queued",
+        "result": None,
+        "error": None,
+        "start_time": time.time(),
+        "webhook_status": None
+    }
     await job_queue.put((job_id, payload))
     logger.info("Job queued con payload: %s", json.dumps(truncate_images(payload), indent=4), extra={"job_id": job_id})
     return {"job_id": job_id, "status": "queued"}
