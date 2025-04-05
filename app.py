@@ -114,8 +114,9 @@ async def process_jobs_from_queue():
 
 @app.post("/api/submit")
 async def submit_job_endpoint(request: ImageRequest):
-    """Sottomette un job alla coda."""
-    job_id = request.job_id if request.job_id is not None else str(uuid.uuid4())
+    job_id = request.job_id  # Usa sempre il job_id del client
+    if not job_id:  # Genera solo se non fornito
+        job_id = str(uuid.uuid4())
     payload = {
         "model": "llama3.2-vision:11b-instruct-q4_K_M",
         "prompt": request.prompt,
