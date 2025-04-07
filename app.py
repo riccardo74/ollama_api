@@ -26,22 +26,26 @@ OLLAMA_URL = "http://localhost:11434/api/generate"
 jobs = defaultdict(dict)
 job_queue = asyncio.Queue()
 
-# Modello di richiesta con campi opzionali
+# Modello di richiesta aggiornato per includere user_id
 class ImageRequest(BaseModel):
     prompt: str
     images: list[str]
     callback_url: str | None = None
     job_id: str | None = None
+    user_id: int | None = None  # Nuovo campo per l'identificativo dell'utente
 
 def truncate_images(payload: dict) -> dict:
     """Tronca il campo 'images' a 30 caratteri per il logging."""
     truncated_payload = payload.copy()
     if "images" in truncated_payload:
-        truncated_payload["images"] = [img[:30] + "..." if len(img) > 30 else img for img in truncated_payload["images"]]
+        truncated_payload["images"] = [
+            img[:30] + "..." if len(img) > 30 else img 
+            for img in truncated_payload["images"]
+        ]
     return truncated_payload
 
 async def process_job(job_id: str, payload: dict):
-    """Elabora il job OCR e invia il webhook se richiesto."""
+    """Elabora il job OCR e invia il webhook se richiesto, includendo user_id nel payload."""
     start_time = time.time()
     jobs[job_id]["processing_start_time"] = start_time
     jobs[job_id]["status"] = "processing"
@@ -78,8 +82,12 @@ async def process_job(job_id: str, payload: dict):
                     try:
                         async with session.post(
                             callback_url,
-                            json={"job_id": job_id, "result": jobs[job_id]["result"]},
-                            timeout=aiohttp.ClientTimeout(total=30)  # 30 secondi per il webhook
+                            json={
+                                "job_id": job_id, 
+                                "result": jobs[job_id]["result"],
+                                "user_id": payload.get("user_id")
+                            },
+                            timeout=aiohttp.ClientTimeout(total=30)
                         ) as webhook_response:
                             if webhook_response.status == 200:
                                 logger.info("Webhook inviato con successo a %s", callback_url, extra={"job_id": job_id})
@@ -114,21 +122,27 @@ async def process_jobs_from_queue():
 
 @app.post("/api/submit")
 async def submit_job_endpoint(request: ImageRequest):
-    job_id = request.job_id  # Usa sempre il job_id del client
-    if not job_id:  # Genera solo se non fornito
+    """Sottomette un job alla coda, rispettando il job_id e propagando l'user_id se fornito."""
+    logger.info("Payload ricevuto: %s", request.dict(), extra={"job_id": "N/A"})
+    job_id = request.job_id  # Usa il job_id fornito dal client, se presente
+    if not job_id:
         job_id = str(uuid.uuid4())
+        logger.info("Nessun job_id fornito dal client, generato: %s", job_id, extra={"job_id": job_id})
+    # Costruiamo il payload includendo anche l'user_id, se presente
     payload = {
         "model": "llama3.2-vision:11b-instruct-q4_K_M",
         "prompt": request.prompt,
         "images": [img.split(",")[1] if img.startswith("data:image") else img for img in request.images],
-        "callback_url": request.callback_url
+        "callback_url": request.callback_url,
+        "user_id": request.user_id
     }
     jobs[job_id] = {
         "status": "queued",
         "result": None,
         "error": None,
         "start_time": time.time(),
-        "webhook_status": None
+        "webhook_status": None,
+        "user_id": request.user_id
     }
     await job_queue.put((job_id, payload))
     logger.info("Job queued con payload: %s", json.dumps(truncate_images(payload), indent=4), extra={"job_id": job_id})
@@ -136,7 +150,7 @@ async def submit_job_endpoint(request: ImageRequest):
 
 @app.get("/api/result/{job_id}")
 def get_result(job_id: str):
-    """Restituisce lo stato e il risultato di un job."""
+    """Restituisce lo stato e il risultato di un job, includendo l'user_id se presente."""
     if job_id not in jobs:
         logger.warning("Job non trovato", extra={"job_id": job_id})
         raise HTTPException(status_code=404, detail="Job not found")
