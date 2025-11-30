@@ -1,5 +1,5 @@
 # Stage 1: Build
-FROM python:3.9-slim AS builder
+FROM python:3.11-slim AS builder
 
 # Installa dipendenze di sistema necessarie (curl e tar)
 RUN apt-get update && apt-get install -y curl tar && rm -rf /var/lib/apt/lists/*
@@ -28,7 +28,7 @@ COPY requirements.txt .
 RUN pip install --prefix=/install --no-cache-dir -r requirements.txt
 
 # Stage 2: Immagine finale
-FROM python:3.9-slim
+FROM python:3.11-slim
 WORKDIR /app
 
 # Installa curl anche nella fase finale
