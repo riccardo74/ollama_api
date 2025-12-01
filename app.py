@@ -13,6 +13,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 import logging
 from logging.handlers import RotatingFileHandler
+from urllib.parse import urlparse, urlunparse
 
 import aiohttp
 from fastapi import FastAPI, HTTPException
@@ -57,6 +58,19 @@ def truncate_images(payload: dict) -> dict:
     return truncated_payload
 
 
+def _normalize_callback_url(callback_url: str | None) -> str | None:
+    """Assicura che il callback punti all'endpoint /webhook se il path è vuoto."""
+
+    if not callback_url:
+        return None
+    parsed = urlparse(callback_url)
+    path = parsed.path or ""
+    if path in {"", "/"}:
+        parsed = parsed._replace(path="/webhook")
+        return urlunparse(parsed)
+    return callback_url
+
+
 async def process_job(job_id: str, payload: dict):
     """Elabora il job OCR e invia il webhook se richiesto, includendo le metriche temporali."""
 
@@ -65,7 +79,7 @@ async def process_job(job_id: str, payload: dict):
     jobs[job_id]["status"] = "processing"
     logger.info("Inizio elaborazione job dalla coda", extra={"job_id": job_id})
 
-    callback_url = payload.get("callback_url")
+    callback_url = _normalize_callback_url(payload.get("callback_url"))
     async with aiohttp.ClientSession() as session:
         if callback_url:
             try:
@@ -174,11 +188,13 @@ async def submit_job_endpoint(request: ImageRequest):
     job_id = request.job_id or str(uuid.uuid4())
     acknowledged_at = _utcnow()
 
+    normalized_callback = _normalize_callback_url(request.callback_url)
+
     payload = {
         "model": "llama3.2-vision:11b-instruct-q4_K_M",
         "prompt": request.prompt,
         "images": [img.split(",")[1] if img.startswith("data:image") else img for img in request.images],
-        "callback_url": request.callback_url,
+        "callback_url": normalized_callback,
         "user_id": request.user_id,
     }
 
