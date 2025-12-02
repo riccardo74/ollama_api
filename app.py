@@ -35,7 +35,19 @@ logging.basicConfig(
         logging.StreamHandler(),
     ],
 )
+
+
+class _JobIdFilter(logging.Filter):
+    """Assicura che ogni log abbia un campo job_id per evitare KeyError."""
+
+    def filter(self, record: logging.LogRecord) -> bool:  # pragma: no cover - filtraggio logging
+        if not hasattr(record, "job_id"):
+            record.job_id = "N/A"
+        return True
+
+
 logger = logging.getLogger(__name__)
+logger.addFilter(_JobIdFilter())
 
 app = FastAPI(title="OCR Job Orchestrator (HF + Neon)")
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/generate")
@@ -78,7 +90,7 @@ def _get_env_config() -> dict:
 
     host = _first("JOB_DB_HOST", "DB_HOST")
     port_raw = _first("JOB_DB_PORT", "DB_PORT")
-    database = _first("JOB_DB_DATABASE", "DB_NAME")
+    database = _first("JOB_DB_DATABASE", "DB_NAME", default="neondb")
     user = _first("JOB_DB_USER", "DB_USER")
     password = _first("JOB_DB_PASSWORD", "DB_PASSWORD")
     sslmode = _first("JOB_DB_SSLMODE", "DB_SSLMODE", default="require")
@@ -121,7 +133,9 @@ def _connect_job_db(max_retries: int = 5, delay: int = 3):
             if attempt < max_retries - 1:
                 time.sleep(delay)
             else:
-                raise
+                raise RuntimeError(
+                    "Connessione al Job DB non riuscita. Verifica JOB_DB_HOST/JOB_DB_DATABASE/JOB_DB_USER."
+                ) from exc
 
 
 def _init_jobs_table_sync():
