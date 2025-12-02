@@ -62,6 +62,8 @@ class ImageRequest(BaseModel):
     images: list[str]
     job_id: str | None = None
     user_id: int | None = None
+    format_type: str | None = None
+    tag: str | None = None
 
 
 def _utcnow() -> datetime:
@@ -111,6 +113,24 @@ def _get_env_config() -> dict:
     }
 
 
+def _normalize_roi_type(raw: str | None) -> str | None:
+    if not raw:
+        return None
+
+    value = raw.strip().lower()
+    if value in {"tag", "tags"}:
+        return "tags"
+    if value in {"testo", "text", "markdown", "plain"}:
+        return "testo"
+    if value in {"data", "date"}:
+        return "data"
+    if value in {"pagina", "page"}:
+        return "pagina"
+    if value in {"notebook", "nb"}:
+        return "notebook"
+    return value
+
+
 def _connect_job_db(max_retries: int = 5, delay: int = 3):
     """Crea una connessione Postgres con retry basato sulle variabili ambiente."""
 
@@ -152,6 +172,7 @@ def _init_jobs_table_sync():
             callback_url VARCHAR(1024),
             request_payload JSONB,
             status VARCHAR(50),
+            roi_type VARCHAR(50),
             submitted_at TIMESTAMPTZ DEFAULT now(),
             acknowledged_at TIMESTAMPTZ NULL,
             started_at TIMESTAMPTZ NULL,
@@ -160,6 +181,7 @@ def _init_jobs_table_sync():
             result_payload JSONB NULL,
             error_message TEXT NULL
         );
+        ALTER TABLE jobs ADD COLUMN IF NOT EXISTS roi_type VARCHAR(50);
         ALTER TABLE jobs ADD COLUMN IF NOT EXISTS acknowledged_at TIMESTAMPTZ NULL;
         ALTER TABLE jobs ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ NULL;
         ALTER TABLE jobs ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ NULL;
@@ -178,6 +200,7 @@ def _insert_job_sync(
     prompt: str,
     callback_url: str | None,
     request_payload: dict,
+    roi_type: str | None,
     acknowledged_at: datetime,
 ):
     connection = None
@@ -186,13 +209,14 @@ def _insert_job_sync(
         cursor = connection.cursor()
         insert_sql = (
             """
-            INSERT INTO jobs (job_id, prompt, callback_url, request_payload, status, acknowledged_at)
-            VALUES (%s, %s, %s, %s, %s, %s)
+            INSERT INTO jobs (job_id, prompt, callback_url, request_payload, status, roi_type, acknowledged_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (job_id) DO UPDATE
             SET prompt = EXCLUDED.prompt,
                 callback_url = EXCLUDED.callback_url,
                 request_payload = EXCLUDED.request_payload,
                 status = 'queued',
+                roi_type = EXCLUDED.roi_type,
                 acknowledged_at = COALESCE(EXCLUDED.acknowledged_at, jobs.acknowledged_at),
                 error_message = NULL,
                 result_payload = NULL,
@@ -202,7 +226,15 @@ def _insert_job_sync(
                 submitted_at = COALESCE(jobs.submitted_at, now())
             """
         )
-        params = (job_id, prompt, callback_url, json.dumps(request_payload), "pending", acknowledged_at)
+        params = (
+            job_id,
+            prompt,
+            callback_url,
+            json.dumps(request_payload),
+            "pending",
+            roi_type,
+            acknowledged_at,
+        )
         cursor.execute(insert_sql, params)
         connection.commit()
         logger.info("Job %s inserito/aggiornato su DB", job_id)
@@ -260,7 +292,7 @@ def _get_job_sync(job_id: str):
         connection = _connect_job_db()
         cursor = connection.cursor()
         select_sql = """
-        SELECT job_id, prompt, callback_url, request_payload, status, submitted_at, acknowledged_at,
+        SELECT job_id, prompt, callback_url, request_payload, status, roi_type, submitted_at, acknowledged_at,
                started_at, completed_at, execution_time, result_payload, error_message
         FROM jobs
         WHERE job_id = %s
@@ -289,9 +321,11 @@ async def _init_jobs_table():
     await asyncio.to_thread(_init_jobs_table_sync)
 
 
-async def _insert_job(job_id: str, prompt: str, callback_url: str | None, request_payload: dict):
+async def _insert_job(
+    job_id: str, prompt: str, callback_url: str | None, request_payload: dict, roi_type: str | None
+):
     await asyncio.to_thread(
-        _insert_job_sync, job_id, prompt, callback_url, request_payload, _utcnow()
+        _insert_job_sync, job_id, prompt, callback_url, request_payload, roi_type, _utcnow()
     )
 
 
@@ -355,6 +389,15 @@ async def process_job(job_id: str, payload: dict):
                 execution_time=execution_time,
             )
 
+            result_preview = str(JOBS_STATE[job_id]["result"])
+            if len(result_preview) > 200:
+                result_preview = result_preview[:200] + "..."
+            logger.info(
+                "Job completato con risposta: %s",
+                result_preview,
+                extra={"job_id": job_id},
+            )
+
         except asyncio.TimeoutError:
             JOBS_STATE[job_id]["status"] = "timeout"
             JOBS_STATE[job_id]["error"] = "Processing timed out"
@@ -394,12 +437,16 @@ async def submit_job_endpoint(request: ImageRequest):
     logger.info("Payload ricevuto: %s", request.dict(), extra={"job_id": "N/A"})
     job_id = request.job_id or str(uuid.uuid4())
     acknowledged_at = _utcnow()
+    roi_type = _normalize_roi_type(request.tag or request.format_type)
     payload = {
         "model": OLLAMA_MODEL,
         "prompt": request.prompt,
         "images": [img.split(",")[1] if img.startswith("data:image") else img for img in request.images],
+        "format_type": request.format_type,
         "user_id": request.user_id,
     }
+    if roi_type:
+        payload["roi_type"] = roi_type
 
     JOBS_STATE[job_id] = {
         "status": "queued",
@@ -411,7 +458,7 @@ async def submit_job_endpoint(request: ImageRequest):
     }
 
     try:
-        await _insert_job(job_id, request.prompt, None, payload)
+        await _insert_job(job_id, request.prompt, None, payload, roi_type)
         await _update_job(job_id=job_id, status="queued", acknowledged_at=acknowledged_at)
     except errors.UniqueViolation:
         # Non dovrebbe capitare grazie all'UPSERT, ma gestiamo comunque la violazione.
