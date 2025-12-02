@@ -14,35 +14,18 @@ import asyncio
 import json
 import logging
 import os
-import sys
 import time
 import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
 from logging.handlers import RotatingFileHandler
-from pathlib import Path
 from typing import Any, Dict, Tuple
 
 import aiohttp
+import psycopg2
 from fastapi import FastAPI, HTTPException
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel
-
-# Consente di importare i moduli condivisi del repository quando viene
-# eseguito da Hugging Face. L'albero su HF può essere superficiale (es. /app/app.py)
-# quindi evitiamo di assumere la presenza di un terzo livello di parent.
-HERE = Path(__file__).resolve()
-PATH_CANDIDATES = [HERE.parent, HERE.parent.parent]
-REPO_ROOT = HERE.parent
-for candidate in PATH_CANDIDATES:
-    if candidate and candidate.is_dir() and str(candidate) not in sys.path:
-        sys.path.append(str(candidate))
-    if candidate and (candidate / "app").exists():
-        REPO_ROOT = candidate
-        break
-
-from app.db_common import get_job_db_config, resolve_driver  # noqa: E402
-from scripts import jobs_model  # noqa: E402
 
 logging.basicConfig(
     level=logging.INFO,
@@ -83,36 +66,204 @@ def truncate_images(payload: dict) -> dict:
     return truncated_payload
 
 
+def _get_env_config() -> dict:
+    """Raccoglie le impostazioni del DB leggendo JOB_DB_* o i fallback DB_*."""
+
+    def _first(*keys: str, default: str | None = None):
+        for key in keys:
+            val = os.getenv(key)
+            if val:
+                return val
+        return default
+
+    host = _first("JOB_DB_HOST", "DB_HOST")
+    port_raw = _first("JOB_DB_PORT", "DB_PORT")
+    database = _first("JOB_DB_DATABASE", "DB_NAME")
+    user = _first("JOB_DB_USER", "DB_USER")
+    password = _first("JOB_DB_PASSWORD", "DB_PASSWORD")
+    sslmode = _first("JOB_DB_SSLMODE", "DB_SSLMODE", default="require")
+
+    try:
+        port = int(port_raw) if port_raw else 5432
+    except (TypeError, ValueError):
+        port = 5432
+
+    return {
+        "host": host,
+        "port": port,
+        "database": database,
+        "user": user,
+        "password": password,
+        "sslmode": sslmode,
+    }
+
+
+def _connect_job_db(max_retries: int = 5, delay: int = 3):
+    """Crea una connessione Postgres con retry basato sulle variabili ambiente."""
+
+    db_conf = _get_env_config()
+
+    for attempt in range(max_retries):
+        try:
+            conn = psycopg2.connect(
+                host=db_conf.get("host"),
+                port=db_conf.get("port"),
+                dbname=db_conf.get("database"),
+                user=db_conf.get("user"),
+                password=db_conf.get("password"),
+                sslmode=db_conf.get("sslmode"),
+                connect_timeout=10,
+            )
+            logger.info("Connessione al Job DB stabilita")
+            return conn
+        except Exception as exc:  # pragma: no cover - retry per resilienza
+            logger.error("Tentativo di connessione %d fallito: %s", attempt + 1, exc)
+            if attempt < max_retries - 1:
+                time.sleep(delay)
+            else:
+                raise
+
+
+def _init_jobs_table_sync():
+    connection = None
+    try:
+        connection = _connect_job_db()
+        cursor = connection.cursor()
+        create_table_sql = """
+        CREATE TABLE IF NOT EXISTS jobs (
+            id SERIAL PRIMARY KEY,
+            job_id VARCHAR(255) UNIQUE,
+            prompt TEXT,
+            callback_url VARCHAR(1024),
+            request_payload JSONB,
+            status VARCHAR(50),
+            submitted_at TIMESTAMPTZ DEFAULT now(),
+            acknowledged_at TIMESTAMPTZ NULL,
+            started_at TIMESTAMPTZ NULL,
+            completed_at TIMESTAMPTZ NULL,
+            execution_time DOUBLE PRECISION NULL,
+            result_payload JSONB NULL,
+            error_message TEXT NULL
+        );
+        ALTER TABLE jobs ADD COLUMN IF NOT EXISTS acknowledged_at TIMESTAMPTZ NULL;
+        ALTER TABLE jobs ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ NULL;
+        ALTER TABLE jobs ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ NULL;
+        ALTER TABLE jobs ADD COLUMN IF NOT EXISTS execution_time DOUBLE PRECISION NULL;
+        """
+        cursor.execute(create_table_sql)
+        connection.commit()
+        logger.info("Tabella jobs inizializzata/aggiornata")
+    finally:
+        if connection:
+            connection.close()
+
+
+def _insert_job_sync(job_id: str, prompt: str, callback_url: str | None, request_payload: dict):
+    connection = None
+    try:
+        connection = _connect_job_db()
+        cursor = connection.cursor()
+        insert_sql = (
+            "INSERT INTO jobs (job_id, prompt, callback_url, request_payload, status) "
+            "VALUES (%s, %s, %s, %s, %s)"
+        )
+        params = (job_id, prompt, callback_url, json.dumps(request_payload), "pending")
+        cursor.execute(insert_sql, params)
+        connection.commit()
+        logger.info("Job %s inserito su DB", job_id)
+    finally:
+        if connection:
+            connection.close()
+
+
+def _update_job_sync(
+    *,
+    job_id: str,
+    status: str,
+    result_payload: dict | None = None,
+    error_message: str | None = None,
+    acknowledged_at: datetime | None = None,
+    started_at: datetime | None = None,
+    completed_at: datetime | None = None,
+    execution_time: float | None = None,
+):
+    connection = None
+    try:
+        connection = _connect_job_db()
+        cursor = connection.cursor()
+        update_sql = """
+        UPDATE jobs
+        SET status = %s,
+            result_payload = %s,
+            error_message = %s,
+            acknowledged_at = COALESCE(%s, acknowledged_at),
+            started_at = COALESCE(%s, started_at),
+            completed_at = COALESCE(%s, completed_at),
+            execution_time = COALESCE(%s, execution_time)
+        WHERE job_id = %s
+        """
+        params = (
+            status,
+            json.dumps(result_payload) if result_payload is not None else None,
+            error_message,
+            acknowledged_at,
+            started_at,
+            completed_at,
+            execution_time,
+            job_id,
+        )
+        cursor.execute(update_sql, params)
+        connection.commit()
+    finally:
+        if connection:
+            connection.close()
+
+
+def _get_job_sync(job_id: str):
+    connection = None
+    try:
+        connection = _connect_job_db()
+        cursor = connection.cursor()
+        select_sql = """
+        SELECT job_id, prompt, callback_url, request_payload, status, submitted_at, acknowledged_at,
+               started_at, completed_at, execution_time, result_payload, error_message
+        FROM jobs
+        WHERE job_id = %s
+        """
+        cursor.execute(select_sql, (job_id,))
+        row = cursor.fetchone()
+        columns = [col[0] for col in cursor.description] if cursor.description else []
+        return dict(zip(columns, row)) if row else None
+    finally:
+        if connection:
+            connection.close()
+
+
 def _log_db_target():
-    db_conf = get_job_db_config()
-    driver = resolve_driver(db_conf)
-    host = db_conf.get("host") or "<unset>"
-    database = db_conf.get("database") or "<unset>"
-    sslmode = db_conf.get("sslmode") or "default"
+    db_conf = _get_env_config()
     logger.info(
-        "Job DB target resolved as driver=%s host=%s database=%s sslmode=%s",
-        driver,
-        host,
-        database,
-        sslmode,
+        "Job DB target resolved as host=%s port=%s database=%s sslmode=%s",
+        db_conf.get("host") or "<unset>",
+        db_conf.get("port") or "<unset>",
+        db_conf.get("database") or "<unset>",
+        db_conf.get("sslmode") or "default",
         extra={"job_id": "N/A"},
     )
 
-
 async def _init_jobs_table():
-    await asyncio.to_thread(jobs_model.init_jobs_table)
+    await asyncio.to_thread(_init_jobs_table_sync)
 
 
 async def _insert_job(job_id: str, prompt: str, callback_url: str | None, request_payload: dict):
-    await asyncio.to_thread(jobs_model.insert_job, job_id, prompt, callback_url, request_payload)
+    await asyncio.to_thread(_insert_job_sync, job_id, prompt, callback_url, request_payload)
 
 
 async def _update_job(**kwargs):
-    await asyncio.to_thread(jobs_model.update_job, **kwargs)
+    await asyncio.to_thread(_update_job_sync, **kwargs)
 
 
 async def _get_job(job_id: str):
-    return await asyncio.to_thread(jobs_model.get_job, job_id)
+    return await asyncio.to_thread(_get_job_sync, job_id)
 
 
 async def process_job(job_id: str, payload: dict):
