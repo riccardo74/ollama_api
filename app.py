@@ -29,11 +29,17 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel
 
 # Consente di importare i moduli condivisi del repository quando viene
-# eseguito da Hugging Face, dove la working directory è la cartella del
-# progetto stessa.
-REPO_ROOT = Path(__file__).resolve().parents[2]
-if str(REPO_ROOT) not in sys.path:
-    sys.path.append(str(REPO_ROOT))
+# eseguito da Hugging Face. L'albero su HF può essere superficiale (es. /app/app.py)
+# quindi evitiamo di assumere la presenza di un terzo livello di parent.
+HERE = Path(__file__).resolve()
+PATH_CANDIDATES = [HERE.parent, HERE.parent.parent]
+REPO_ROOT = HERE.parent
+for candidate in PATH_CANDIDATES:
+    if candidate and candidate.is_dir() and str(candidate) not in sys.path:
+        sys.path.append(str(candidate))
+    if candidate and (candidate / "app").exists():
+        REPO_ROOT = candidate
+        break
 
 from app.db_common import get_job_db_config, resolve_driver  # noqa: E402
 from scripts import jobs_model  # noqa: E402
