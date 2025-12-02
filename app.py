@@ -1,26 +1,45 @@
-"""FastAPI server per l'invio dei job OCR su Ollama con metriche di tempi.
-
-Questa versione restituisce subito una conferma di presa in carico,
-propaga i timestamp di acknowledge, inizio e fine elaborazione e include
-queste informazioni anche nel webhook.
 """
+FastAPI server per orchestrare job OCR verso Ollama persistendo lo stato
+nel database Postgres (Neon). Pensato per l'esecuzione su Hugging Face
+Spaces: tutte le credenziali del DB vengono lette da variabili
+ambiente (JOB_DB_* oppure DB_* come fallback) e la tabella `jobs` viene
+inizializzata all'avvio se non esiste.
+
+Questa versione non invia webhook: il client legge direttamente lo stato
+dei job dal database.
+"""
+from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import os
+import sys
 import time
 import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
-import logging
 from logging.handlers import RotatingFileHandler
-from urllib.parse import urlparse, urlunparse
+from pathlib import Path
+from typing import Any, Dict, Tuple
 
 import aiohttp
 from fastapi import FastAPI, HTTPException
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel
 
+# Consente di importare i moduli condivisi del repository quando viene
+# eseguito da Hugging Face, dove la working directory è la cartella del
+# progetto stessa.
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.append(str(REPO_ROOT))
+
+from app.db_common import get_job_db_config, resolve_driver  # noqa: E402
+from scripts import jobs_model  # noqa: E402
+
 logging.basicConfig(
-    level=logging.DEBUG,
+    level=logging.INFO,
     format="%(asctime)s - %(levelname)s - [Job %(job_id)s] - %(message)s",
     handlers=[
         RotatingFileHandler("server.log", maxBytes=10 * 1024 * 1024, backupCount=5),
@@ -29,16 +48,16 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-app = FastAPI()
-OLLAMA_URL = "http://localhost:11434/api/generate"
-jobs = defaultdict(dict)
-job_queue: asyncio.Queue = asyncio.Queue()
+app = FastAPI(title="OCR Job Orchestrator (HF + Neon)")
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/generate")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3.2-vision:11b-instruct-q4_K_M")
+JOB_QUEUE: asyncio.Queue[Tuple[str, Dict[str, Any]]] = asyncio.Queue()
+JOBS_STATE: defaultdict[str, Dict[str, Any]] = defaultdict(dict)
 
 
 class ImageRequest(BaseModel):
     prompt: str
     images: list[str]
-    callback_url: str | None = None
     job_id: str | None = None
     user_id: int | None = None
 
@@ -58,48 +77,52 @@ def truncate_images(payload: dict) -> dict:
     return truncated_payload
 
 
-def _normalize_callback_url(callback_url: str | None) -> str | None:
-    """Assicura che il callback punti all'endpoint /webhook se il path è vuoto."""
+def _log_db_target():
+    db_conf = get_job_db_config()
+    driver = resolve_driver(db_conf)
+    host = db_conf.get("host") or "<unset>"
+    database = db_conf.get("database") or "<unset>"
+    sslmode = db_conf.get("sslmode") or "default"
+    logger.info(
+        "Job DB target resolved as driver=%s host=%s database=%s sslmode=%s",
+        driver,
+        host,
+        database,
+        sslmode,
+        extra={"job_id": "N/A"},
+    )
 
-    if not callback_url:
-        return None
-    parsed = urlparse(callback_url)
-    path = parsed.path or ""
-    if path in {"", "/"}:
-        parsed = parsed._replace(path="/webhook")
-        return urlunparse(parsed)
-    return callback_url
+
+async def _init_jobs_table():
+    await asyncio.to_thread(jobs_model.init_jobs_table)
+
+
+async def _insert_job(job_id: str, prompt: str, callback_url: str | None, request_payload: dict):
+    await asyncio.to_thread(jobs_model.insert_job, job_id, prompt, callback_url, request_payload)
+
+
+async def _update_job(**kwargs):
+    await asyncio.to_thread(jobs_model.update_job, **kwargs)
+
+
+async def _get_job(job_id: str):
+    return await asyncio.to_thread(jobs_model.get_job, job_id)
 
 
 async def process_job(job_id: str, payload: dict):
-    """Elabora il job OCR e invia il webhook se richiesto, includendo le metriche temporali."""
-
     start_time = _utcnow()
-    jobs[job_id]["processing_start_time"] = start_time
-    jobs[job_id]["status"] = "processing"
+    JOBS_STATE[job_id]["processing_start_time"] = start_time
+    JOBS_STATE[job_id]["status"] = "processing"
     logger.info("Inizio elaborazione job dalla coda", extra={"job_id": job_id})
 
-    callback_url = _normalize_callback_url(payload.get("callback_url"))
-    async with aiohttp.ClientSession() as session:
-        if callback_url:
-            try:
-                await session.post(
-                    callback_url,
-                    json={
-                        "job_id": job_id,
-                        "status": "processing",
-                        "acknowledged_at": jobs[job_id].get("acknowledged_at"),
-                        "processing_started_at": start_time.isoformat(),
-                        "user_id": payload.get("user_id"),
-                    },
-                    timeout=aiohttp.ClientTimeout(total=10),
-                )
-                jobs[job_id]["webhook_status"] = "processing_sent"
-            except Exception as exc:  # pragma: no cover - il job deve continuare
-                logger.warning(
-                    "Impossibile notificare l'avvio del job a %s: %s", callback_url, exc, extra={"job_id": job_id}
-                )
+    await _update_job(
+        job_id=job_id,
+        status="processing",
+        acknowledged_at=JOBS_STATE[job_id].get("acknowledged_at"),
+        started_at=start_time,
+    )
 
+    async with aiohttp.ClientSession() as session:
         try:
             timeout = aiohttp.ClientTimeout(total=21600)
             async with session.post(OLLAMA_URL, json=payload, timeout=timeout) as response:
@@ -122,63 +145,53 @@ async def process_job(job_id: str, payload: dict):
                     )
 
             end_time = _utcnow()
-            jobs[job_id]["processing_end_time"] = end_time
-            logger.info("Risposta elaborata da Ollama: %s", result, extra={"job_id": job_id})
-            jobs[job_id]["status"] = "completed"
-            jobs[job_id]["result"] = result if isinstance(result, str) else result.get("response", "")
+            JOBS_STATE[job_id]["processing_end_time"] = end_time
+            JOBS_STATE[job_id]["status"] = "completed"
+            JOBS_STATE[job_id]["result"] = result if isinstance(result, str) else result.get("response", "")
+            execution_time = (end_time - start_time).total_seconds()
 
-            if callback_url:
-                logger.info("Invio webhook a %s", callback_url, extra={"job_id": job_id})
-                for attempt in range(3):
-                    try:
-                        async with session.post(
-                            callback_url,
-                            json={
-                                "job_id": job_id,
-                                "result": jobs[job_id]["result"],
-                                "user_id": payload.get("user_id"),
-                                "acknowledged_at": jobs[job_id].get("acknowledged_at"),
-                                "processing_started_at": jobs[job_id]
-                                .get("processing_start_time")
-                                .isoformat()
-                                if jobs[job_id].get("processing_start_time")
-                                else None,
-                                "processing_completed_at": end_time.isoformat(),
-                            },
-                            timeout=aiohttp.ClientTimeout(total=30),
-                        ) as webhook_response:
-                            if webhook_response.status == 200:
-                                logger.info(
-                                    "Webhook inviato con successo a %s", callback_url, extra={"job_id": job_id}
-                                )
-                                jobs[job_id]["webhook_status"] = "success"
-                                break
-                            jobs[job_id]["webhook_status"] = f"failed: {webhook_response.status}"
-                            logger.error(
-                                "Errore nell'invio del webhook: %d", webhook_response.status, extra={"job_id": job_id}
-                            )
-                    except Exception as exc:  # pragma: no cover - resilienza rete
-                        logger.error("Tentativo %d fallito: %s", attempt + 1, exc, extra={"job_id": job_id})
-                        await asyncio.sleep(5)
-                else:
-                    logger.error("Webhook fallito dopo 3 tentativi", extra={"job_id": job_id})
-                    jobs[job_id]["webhook_status"] = "failed after retries"
+            await _update_job(
+                job_id=job_id,
+                status="completed",
+                result_payload={"response": JOBS_STATE[job_id]["result"]},
+                error_message=None,
+                acknowledged_at=JOBS_STATE[job_id].get("acknowledged_at"),
+                started_at=start_time,
+                completed_at=end_time,
+                execution_time=execution_time,
+            )
 
         except asyncio.TimeoutError:
-            jobs[job_id]["status"] = "timeout"
-            jobs[job_id]["error"] = "Processing timed out"
+            JOBS_STATE[job_id]["status"] = "timeout"
+            JOBS_STATE[job_id]["error"] = "Processing timed out"
             logger.error("Timeout elaborazione job", extra={"job_id": job_id})
+            await _update_job(
+                job_id=job_id,
+                status="timeout",
+                error_message="Processing timed out",
+                acknowledged_at=JOBS_STATE[job_id].get("acknowledged_at"),
+                started_at=start_time,
+                completed_at=_utcnow(),
+            )
         except Exception as exc:  # pragma: no cover - protezione difensiva
-            jobs[job_id]["status"] = "failed"
-            jobs[job_id]["error"] = str(exc)
+            JOBS_STATE[job_id]["status"] = "failed"
+            JOBS_STATE[job_id]["error"] = str(exc)
             logger.error("Errore in process_job: %s", exc, exc_info=True, extra={"job_id": job_id})
+            await _update_job(
+                job_id=job_id,
+                status="failed",
+                error_message=str(exc),
+                acknowledged_at=JOBS_STATE[job_id].get("acknowledged_at"),
+                started_at=start_time,
+                completed_at=_utcnow(),
+            )
 
 
 async def process_jobs_from_queue():
     while True:
-        job_id, payload = await job_queue.get()
+        job_id, payload = await JOB_QUEUE.get()
         await process_job(job_id, payload)
-        job_queue.task_done()
+        JOB_QUEUE.task_done()
         logger.debug("Job %s completato, task rimosso dalla coda", job_id, extra={"job_id": job_id})
 
 
@@ -187,28 +200,30 @@ async def submit_job_endpoint(request: ImageRequest):
     logger.info("Payload ricevuto: %s", request.dict(), extra={"job_id": "N/A"})
     job_id = request.job_id or str(uuid.uuid4())
     acknowledged_at = _utcnow()
-
-    normalized_callback = _normalize_callback_url(request.callback_url)
-
     payload = {
-        "model": "llama3.2-vision:11b-instruct-q4_K_M",
+        "model": OLLAMA_MODEL,
         "prompt": request.prompt,
         "images": [img.split(",")[1] if img.startswith("data:image") else img for img in request.images],
-        "callback_url": normalized_callback,
         "user_id": request.user_id,
     }
 
-    jobs[job_id] = {
+    JOBS_STATE[job_id] = {
         "status": "queued",
         "result": None,
         "error": None,
         "start_time": time.time(),
-        "webhook_status": None,
         "user_id": request.user_id,
-        "acknowledged_at": acknowledged_at.isoformat(),
+        "acknowledged_at": acknowledged_at,
     }
 
-    await job_queue.put((job_id, payload))
+    try:
+        await _insert_job(job_id, request.prompt, None, payload)
+        await _update_job(job_id=job_id, status="queued", acknowledged_at=acknowledged_at)
+    except Exception as exc:
+        logger.error("Impossibile salvare il job su DB: %s", exc, extra={"job_id": job_id})
+        raise HTTPException(status_code=500, detail="Errore nella persistenza del job")
+
+    await JOB_QUEUE.put((job_id, payload))
     logger.info(
         "Job queued con payload: %s", json.dumps(truncate_images(payload), indent=4), extra={"job_id": job_id}
     )
@@ -216,18 +231,19 @@ async def submit_job_endpoint(request: ImageRequest):
 
 
 @app.get("/api/result/{job_id}")
-def get_result(job_id: str):
-    if job_id not in jobs:
+async def get_result(job_id: str):
+    job_info = await _get_job(job_id)
+    if not job_info:
         logger.warning("Job non trovato", extra={"job_id": job_id})
         raise HTTPException(status_code=404, detail="Job not found")
-    job_info = jobs[job_id]
-    logger.debug("Richiesta risultato: %s", json.dumps(job_info, indent=4), extra={"job_id": job_id})
-    return job_info
+    logger.debug("Richiesta risultato: %s", json.dumps(job_info, default=str, indent=4), extra={"job_id": job_id})
+    return jsonable_encoder(job_info)
 
 
 @app.on_event("startup")
 async def startup_event():
-    logger.info("Avvio del worker per la coda dei job", extra={"job_id": "N/A"})
+    _log_db_target()
+    await _init_jobs_table()
     asyncio.create_task(process_jobs_from_queue())
 
 
@@ -235,4 +251,4 @@ if __name__ == "__main__":
     import uvicorn
 
     logger.info("Avvio del server OCR su porta 7860", extra={"job_id": "N/A"})
-    uvicorn.run(app, host="0.0.0.0", port=7860)
+    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", "7860")))
