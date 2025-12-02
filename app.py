@@ -23,6 +23,7 @@ from typing import Any, Dict, Tuple
 
 import aiohttp
 import psycopg2
+from psycopg2 import errors
 from fastapi import FastAPI, HTTPException
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel
@@ -172,19 +173,39 @@ def _init_jobs_table_sync():
             connection.close()
 
 
-def _insert_job_sync(job_id: str, prompt: str, callback_url: str | None, request_payload: dict):
+def _insert_job_sync(
+    job_id: str,
+    prompt: str,
+    callback_url: str | None,
+    request_payload: dict,
+    acknowledged_at: datetime,
+):
     connection = None
     try:
         connection = _connect_job_db()
         cursor = connection.cursor()
         insert_sql = (
-            "INSERT INTO jobs (job_id, prompt, callback_url, request_payload, status) "
-            "VALUES (%s, %s, %s, %s, %s)"
+            """
+            INSERT INTO jobs (job_id, prompt, callback_url, request_payload, status, acknowledged_at)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (job_id) DO UPDATE
+            SET prompt = EXCLUDED.prompt,
+                callback_url = EXCLUDED.callback_url,
+                request_payload = EXCLUDED.request_payload,
+                status = 'queued',
+                acknowledged_at = COALESCE(EXCLUDED.acknowledged_at, jobs.acknowledged_at),
+                error_message = NULL,
+                result_payload = NULL,
+                started_at = NULL,
+                completed_at = NULL,
+                execution_time = NULL,
+                submitted_at = COALESCE(jobs.submitted_at, now())
+            """
         )
-        params = (job_id, prompt, callback_url, json.dumps(request_payload), "pending")
+        params = (job_id, prompt, callback_url, json.dumps(request_payload), "pending", acknowledged_at)
         cursor.execute(insert_sql, params)
         connection.commit()
-        logger.info("Job %s inserito su DB", job_id)
+        logger.info("Job %s inserito/aggiornato su DB", job_id)
     finally:
         if connection:
             connection.close()
@@ -269,7 +290,9 @@ async def _init_jobs_table():
 
 
 async def _insert_job(job_id: str, prompt: str, callback_url: str | None, request_payload: dict):
-    await asyncio.to_thread(_insert_job_sync, job_id, prompt, callback_url, request_payload)
+    await asyncio.to_thread(
+        _insert_job_sync, job_id, prompt, callback_url, request_payload, _utcnow()
+    )
 
 
 async def _update_job(**kwargs):
@@ -390,6 +413,12 @@ async def submit_job_endpoint(request: ImageRequest):
     try:
         await _insert_job(job_id, request.prompt, None, payload)
         await _update_job(job_id=job_id, status="queued", acknowledged_at=acknowledged_at)
+    except errors.UniqueViolation:
+        # Non dovrebbe capitare grazie all'UPSERT, ma gestiamo comunque la violazione.
+        logger.warning(
+            "Job %s già presente, proseguo aggiornando lo stato queued", job_id, extra={"job_id": job_id}
+        )
+        await _update_job(job_id=job_id, status="queued", acknowledged_at=acknowledged_at)
     except Exception as exc:
         logger.error("Impossibile salvare il job su DB: %s", exc, extra={"job_id": job_id})
         raise HTTPException(status_code=500, detail="Errore nella persistenza del job")
@@ -409,6 +438,13 @@ async def get_result(job_id: str):
         raise HTTPException(status_code=404, detail="Job not found")
     logger.debug("Richiesta risultato: %s", json.dumps(job_info, default=str, indent=4), extra={"job_id": job_id})
     return jsonable_encoder(job_info)
+
+
+@app.get("/health")
+async def healthcheck():
+    """Endpoint di health-check per ambienti come Hugging Face Spaces."""
+
+    return {"status": "ok"}
 
 
 @app.on_event("startup")
