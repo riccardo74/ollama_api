@@ -144,15 +144,18 @@ def _extract_roi_hint(request: ImageRequest) -> tuple[str | None, str]:
         return request.roi_type, "roi_type"
     if request.tag:
         return request.tag, "tag"
-    if request.format_type:
-        return request.format_type, "format_type"
 
     # Permettiamo anche campi extra (es. `roi`, `roi_hint`) che il client
-    # potrebbe inviare ma che altrimenti verrebbero ignorati.
+    # potrebbe inviare ma che altrimenti verrebbero ignorati. Diamo
+    # priorità a questi campi perché spesso contengono la ROI "data" che
+    # altrimenti verrebbe sovrascritta da un generico format_type="text".
     raw_dict = request.__dict__
     for alt_field in ("roi", "roi_hint", "roi_label"):
         if alt_field in raw_dict and raw_dict.get(alt_field):
             return raw_dict.get(alt_field), alt_field
+
+    if request.format_type:
+        return request.format_type, "format_type"
 
     return None, "<default>"
 
@@ -468,7 +471,11 @@ async def submit_job_endpoint(request: ImageRequest):
     acknowledged_at = _utcnow()
     roi_hint_raw, roi_hint_source = _extract_roi_hint(request)
     roi_type = _normalize_roi_type(roi_hint_raw)
-    format_type = request.format_type or roi_hint_raw or roi_type
+    # Manteniamo sia il format_type richiesto dal client sia il valore
+    # normalizzato da usare verso Ollama/DB per evitare di perdere ROI
+    # come "data" quando il client imposta format_type generici.
+    requested_format_type = request.format_type
+    format_type = roi_type if roi_type else requested_format_type
 
     logger.info(
         "ROI hint=%s (source=%s) normalizzato a=%s", roi_hint_raw, roi_hint_source, roi_type, extra={"job_id": job_id}
@@ -481,6 +488,8 @@ async def submit_job_endpoint(request: ImageRequest):
         "format_type": format_type,
         "user_id": request.user_id,
     }
+    if requested_format_type and requested_format_type != format_type:
+        payload["format_type_requested"] = requested_format_type
     if roi_type:
         payload["roi_type"] = roi_type
     if roi_hint_raw:
