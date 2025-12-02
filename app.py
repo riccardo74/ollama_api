@@ -66,6 +66,9 @@ class ImageRequest(BaseModel):
     tag: str | None = None
     roi_type: str | None = None
 
+    class Config:
+        extra = "allow"
+
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -131,6 +134,27 @@ def _normalize_roi_type(raw: str | None) -> str:
     # Fallback per evitare valori "unknown" o personalizzati: consideriamo
     # qualunque etichetta non riconosciuta come testo.
     return "testo"
+
+
+def _extract_roi_hint(request: ImageRequest) -> tuple[str | None, str]:
+    """Estrae l'hint ROI più affidabile e la sua origine dal payload grezzo."""
+
+    # Considera prima i campi ufficiali supportati dal modello Pydantic
+    if request.roi_type:
+        return request.roi_type, "roi_type"
+    if request.tag:
+        return request.tag, "tag"
+    if request.format_type:
+        return request.format_type, "format_type"
+
+    # Permettiamo anche campi extra (es. `roi`, `roi_hint`) che il client
+    # potrebbe inviare ma che altrimenti verrebbero ignorati.
+    raw_dict = request.__dict__
+    for alt_field in ("roi", "roi_hint", "roi_label"):
+        if alt_field in raw_dict and raw_dict.get(alt_field):
+            return raw_dict.get(alt_field), alt_field
+
+    return None, "<default>"
 
 
 def _connect_job_db(max_retries: int = 5, delay: int = 3):
@@ -442,16 +466,26 @@ async def submit_job_endpoint(request: ImageRequest):
     logger.info("Payload ricevuto: %s", request.dict(), extra={"job_id": "N/A"})
     job_id = request.job_id or str(uuid.uuid4())
     acknowledged_at = _utcnow()
-    roi_type = _normalize_roi_type(request.roi_type or request.tag or request.format_type)
+    roi_hint_raw, roi_hint_source = _extract_roi_hint(request)
+    roi_type = _normalize_roi_type(roi_hint_raw)
+    format_type = request.format_type or roi_hint_raw or roi_type
+
+    logger.info(
+        "ROI hint=%s (source=%s) normalizzato a=%s", roi_hint_raw, roi_hint_source, roi_type, extra={"job_id": job_id}
+    )
+
     payload = {
         "model": OLLAMA_MODEL,
         "prompt": request.prompt,
         "images": [img.split(",")[1] if img.startswith("data:image") else img for img in request.images],
-        "format_type": request.format_type,
+        "format_type": format_type,
         "user_id": request.user_id,
     }
     if roi_type:
         payload["roi_type"] = roi_type
+    if roi_hint_raw:
+        payload["roi_hint_raw"] = roi_hint_raw
+    payload["roi_hint_source"] = roi_hint_source
 
     JOBS_STATE[job_id] = {
         "status": "queued",
