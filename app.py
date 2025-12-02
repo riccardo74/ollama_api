@@ -31,7 +31,7 @@ from pydantic import BaseModel
 # Consente di importare i moduli condivisi del repository quando viene
 # eseguito da Hugging Face, dove la working directory è la cartella del
 # progetto stessa.
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.append(str(REPO_ROOT))
 
