@@ -113,9 +113,11 @@ def _get_env_config() -> dict:
     }
 
 
-def _normalize_roi_type(raw: str | None) -> str | None:
+def _normalize_roi_type(raw: str | None) -> str:
+    """Restituisce una ROI normalizzata alle sole etichette attese."""
+
     if not raw:
-        return None
+        return "testo"
 
     value = raw.strip().lower()
     if value in {"tag", "tags"}:
@@ -124,11 +126,10 @@ def _normalize_roi_type(raw: str | None) -> str | None:
         return "testo"
     if value in {"data", "date"}:
         return "data"
-    if value in {"pagina", "page"}:
-        return "pagina"
-    if value in {"notebook", "nb"}:
-        return "notebook"
-    return value
+
+    # Fallback per evitare valori "unknown" o personalizzati: consideriamo
+    # qualunque etichetta non riconosciuta come testo.
+    return "testo"
 
 
 def _connect_job_db(max_retries: int = 5, delay: int = 3):
@@ -181,6 +182,9 @@ def _init_jobs_table_sync():
             result_payload JSONB NULL,
             error_message TEXT NULL
         );
+        CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
+        CREATE INDEX IF NOT EXISTS idx_jobs_roi_type ON jobs(roi_type);
+        CREATE INDEX IF NOT EXISTS idx_jobs_completed_at ON jobs(completed_at);
         ALTER TABLE jobs ADD COLUMN IF NOT EXISTS roi_type VARCHAR(50);
         ALTER TABLE jobs ADD COLUMN IF NOT EXISTS acknowledged_at TIMESTAMPTZ NULL;
         ALTER TABLE jobs ADD COLUMN IF NOT EXISTS started_at TIMESTAMPTZ NULL;
