@@ -64,6 +64,7 @@ class ImageRequest(BaseModel):
     user_id: int | None = None
     format_type: str | None = None
     tag: str | None = None
+    roi_type: str | None = None
 
 
 def _utcnow() -> datetime:
@@ -441,7 +442,7 @@ async def submit_job_endpoint(request: ImageRequest):
     logger.info("Payload ricevuto: %s", request.dict(), extra={"job_id": "N/A"})
     job_id = request.job_id or str(uuid.uuid4())
     acknowledged_at = _utcnow()
-    roi_type = _normalize_roi_type(request.tag or request.format_type)
+    roi_type = _normalize_roi_type(request.roi_type or request.tag or request.format_type)
     payload = {
         "model": OLLAMA_MODEL,
         "prompt": request.prompt,
