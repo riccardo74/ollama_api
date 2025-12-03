@@ -349,6 +349,110 @@ def _log_db_target():
         extra={"job_id": "N/A"},
     )
 
+
+def _update_ocr_results_sync(job_id: str, result_text: str) -> None:
+    """Aggiorna le tabelle pages/ocr_results/keywords dopo completamento OCR.
+
+    Args:
+        job_id: ID del job OCR completato
+        result_text: Testo estratto dall'OCR
+    """
+    connection = None
+    try:
+        connection = _connect_job_db()
+        cursor = connection.cursor()
+
+        # Trova il page_id associato a questo job_id
+        cursor.execute(
+            """
+            SELECT page_id
+            FROM ocr_results
+            WHERE ocr_data->'ocr_jobs'->>'data' = %s
+               OR ocr_data->'ocr_jobs'->>'tags' = %s
+               OR ocr_data->'ocr_jobs'->>'testo' = %s
+            """,
+            (job_id, job_id, job_id)
+        )
+        row = cursor.fetchone()
+
+        if not row:
+            logger.warning("Nessun page_id trovato per job_id %s in ocr_results", job_id, extra={"job_id": job_id})
+            return
+
+        page_id = row[0]
+
+        # Recupera i dati OCR esistenti
+        cursor.execute("SELECT ocr_data FROM ocr_results WHERE page_id = %s", (page_id,))
+        ocr_row = cursor.fetchone()
+        if not ocr_row:
+            logger.error("Page_id %s non trovato in ocr_results", page_id, extra={"job_id": job_id})
+            return
+
+        ocr_data = json.loads(ocr_row[0]) if isinstance(ocr_row[0], str) else ocr_row[0]
+        ocr_jobs = ocr_data.get("ocr_jobs", {})
+
+        # Mappa job_id al campo corretto (date/tags/text)
+        field_mapping = {}
+        if "data" in ocr_jobs:
+            field_mapping[ocr_jobs["data"]] = "date"
+        if "tags" in ocr_jobs:
+            field_mapping[ocr_jobs["tags"]] = "tags"
+        if "testo" in ocr_jobs:
+            field_mapping[ocr_jobs["testo"]] = "text"
+
+        field = field_mapping.get(job_id)
+        if not field:
+            logger.warning(
+                "Job_id %s non mappato a nessun campo (ocr_jobs: %s)",
+                job_id,
+                list(ocr_jobs.keys()),
+                extra={"job_id": job_id}
+            )
+            return
+
+        # Aggiorna ocr_data in ocr_results
+        ocr_data[field] = result_text
+        cursor.execute(
+            "UPDATE ocr_results SET ocr_data = %s WHERE page_id = %s",
+            (json.dumps(ocr_data), page_id)
+        )
+
+        # Aggiorna il campo corrispondente nella tabella pages
+        cursor.execute(
+            f"UPDATE pages SET {field} = %s WHERE image_path = (SELECT archived_image FROM ocr_results WHERE page_id = %s)",
+            (result_text, page_id)
+        )
+
+        # Se è tags o text, aggiorna anche la tabella keywords
+        if field in ["tags", "text"]:
+            cursor.execute(
+                "SELECT id FROM pages WHERE image_path = (SELECT archived_image FROM ocr_results WHERE page_id = %s)",
+                (page_id,)
+            )
+            page_db_row = cursor.fetchone()
+            if page_db_row:
+                page_db_id = page_db_row[0]
+                # Estrai keywords dal testo
+                keywords = set(result_text.split(", ") if field == "tags" else result_text.split())
+                for keyword in keywords:
+                    keyword = keyword.strip()
+                    if keyword:
+                        cursor.execute(
+                            "INSERT INTO keywords (page_id, keyword) VALUES (%s, %s)",
+                            (page_db_id, keyword)
+                        )
+
+        connection.commit()
+        logger.info("Dati OCR aggiornati per page_id %s, job_id %s, campo %s", page_id, job_id, field, extra={"job_id": job_id})
+
+    except Exception as exc:
+        logger.error("Errore aggiornamento dati OCR: %s", exc, exc_info=True, extra={"job_id": job_id})
+        if connection:
+            connection.rollback()
+    finally:
+        if connection:
+            connection.close()
+
 async def _init_jobs_table():
     await asyncio.to_thread(_init_jobs_table_sync)
 
@@ -367,6 +471,11 @@ async def _update_job(**kwargs):
 
 async def _get_job(job_id: str):
     return await asyncio.to_thread(_get_job_sync, job_id)
+
+
+async def _update_ocr_results(job_id: str, result_text: str):
+    """Versione async di _update_ocr_results_sync."""
+    await asyncio.to_thread(_update_ocr_results_sync, job_id, result_text)
 
 
 async def process_job(job_id: str, payload: dict):
@@ -420,6 +529,17 @@ async def process_job(job_id: str, payload: dict):
                 completed_at=end_time,
                 execution_time=execution_time,
             )
+
+            # ✅ FIX: Aggiorna tabelle pages/ocr_results/keywords con i risultati OCR
+            try:
+                await _update_ocr_results(job_id, JOBS_STATE[job_id]["result"])
+            except Exception as exc:
+                logger.error(
+                    "Errore aggiornamento tabelle OCR per job %s: %s",
+                    job_id,
+                    exc,
+                    extra={"job_id": job_id}
+                )
 
             result_preview = str(JOBS_STATE[job_id]["result"])
             if len(result_preview) > 200:
